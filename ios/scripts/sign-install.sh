@@ -97,7 +97,7 @@ i=0
 while $PB -c "Print :DeveloperCertificates:$i" "$WORK/profile.plist" > "$WORK/c.der" 2>/dev/null; do
   HASH=$(openssl x509 -inform der -in "$WORK/c.der" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
   END=$(openssl x509 -inform der -in "$WORK/c.der" -noout -enddate | sed 's/notAfter=//')
-  ENDS=$(date -j -f "%b %e %T %Y %Z" "$END" +%s 2>/dev/null || echo 0)
+  ENDS=$(LC_ALL=C date -j -f "%b %e %T %Y %Z" "$END" +%s 2>/dev/null || echo 0)   # anglické měsíce i v češtině
   if [ "$ENDS" -gt "$(date +%s)" ] && [ "$ENDS" -gt "$BEST" ] && security find-identity -v -p codesigning | grep -q "$HASH"; then
     IDENT=$HASH
     BEST=$ENDS
