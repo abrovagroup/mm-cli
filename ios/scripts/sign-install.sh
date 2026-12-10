@@ -17,13 +17,16 @@ trap 'rm -rf "$WORK"' EXIT
 # 0) Sestavení z GitHubu, pokud nebylo zadané.
 ZIP=${1:-}
 if [ -z "$ZIP" ]; then
-  RUN=$(gh run list --workflow iPhone --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-  [ -n "$RUN" ] || { echo "Na GitHubu zatím není úspěšné sestavení."; exit 1; }
-  echo "Stahuji sestavení $RUN…"
-  rm -rf .dev/ios-build
-  mkdir -p .dev/ios-build
-  gh run download "$RUN" -n mmcli-ios-unsigned -D .dev/ios-build
-  ZIP=.dev/ios-build/MMCLI-unsigned.zip
+  # Nejnovější běh, ve kterém aspoň jedno sestavení (arm64 nebo Intel) doběhlo.
+  for RUN in $(gh run list --workflow iPhone --limit 10 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId'); do
+    rm -rf .dev/ios-build
+    mkdir -p .dev/ios-build
+    if gh run download "$RUN" -p "mmcli-ios-unsigned*" -D .dev/ios-build >/dev/null 2>&1; then
+      ZIP=$(find .dev/ios-build -name MMCLI-unsigned.zip | head -1)
+      [ -n "$ZIP" ] && { echo "Sestavení z běhu $RUN"; break; }
+    fi
+  done
+  [ -n "$ZIP" ] || { echo "Na GitHubu zatím není hotové sestavení."; exit 1; }
 fi
 
 # 1) Nastavení připojení: klíč, otisk certifikátu serveru a adresy, na kterých je tento Mac vidět.

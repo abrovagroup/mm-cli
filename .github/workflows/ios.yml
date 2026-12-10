@@ -10,7 +10,14 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Macy na arm64 bývají přetížené (úloha pak vůbec nezačne), proto souběžně i Intel.
+    # Stačí, když doběhne jedna; podpisový skript si vezme kterékoli hotové sestavení.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +25,8 @@ jobs:
       - name: Projekt
         working-directory: ios
         run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
           xcodebuild -version
           brew install xcodegen
           xcodegen generate
@@ -44,6 +53,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mmcli-ios-unsigned
+          name: mmcli-ios-unsigned-${{ matrix.runner }}
           path: MMCLI-unsigned.zip
           retention-days: 30
