@@ -8,9 +8,13 @@ protocol ConnectionDelegate: AnyObject {
     /// Terminál se má vyčistit, server pošle celý obsah znovu.
     func connectionShouldReset(_ connection: Connection)
     func connection(_ connection: Connection, notice: String)
+    /// Shell na Macu skončil (např. `exit`). Delegát rozhodne: `continueWithNewSession()` nebo `close()`.
+    func connection(_ connection: Connection, sessionEndedWith code: Int)
+    /// Relace dostala nové ID (nová relace po konci té staré), aplikace si ho má uložit.
+    func connection(_ connection: Connection, didChangeSessionID sessionID: String)
 }
 
-/// Spojení s MM CLI Serverem na Macu.
+/// Spojení jedné karty s MM CLI Serverem na Macu.
 ///
 /// Zkouší všechny známé adresy Macu najednou (místní síť, Bonjour jméno, Tailscale) a použije
 /// první, která odpoví. Certifikát serveru musí mít přesně otisk z nastavení, klíč jde v první
@@ -30,11 +34,27 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         case paused(reason: String)
     }
 
+    enum UploadError: LocalizedError {
+        case notConnected
+        case failed(String)
+        case connectionLost
+
+        var errorDescription: String? {
+            switch self {
+            case .notConnected: return "Mac není připojený"
+            case .failed(let reason): return reason
+            case .connectionLost: return "Spojení se přerušilo"
+            }
+        }
+    }
+
     weak var delegate: ConnectionDelegate?
     private(set) var config: AppConfig
     private(set) var state: State = .idle {
         didSet { if state != oldValue { delegate?.connection(self, didChange: state) } }
     }
+
+    var isAttached: Bool { attached }
 
     private var urlSession: URLSession!
     private var attempts: [(task: URLSessionWebSocketTask, host: String)] = []
@@ -42,6 +62,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     private var socketHost = ""
     private var attached = false
     private var active = false
+    private var closed = false
     private var retryDelay: TimeInterval = 0.3
     private var retryItem: DispatchWorkItem?
     private var attemptTimeout: DispatchWorkItem?
@@ -60,14 +81,12 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     private var pendingInput = Data()
     private var cols = 80
     private var rows = 25
+    private var uploads: [String: (Result<String, Error>) -> Void] = [:]
 
-    private static let sessionKey = "sessionID"
-
-    init(config: AppConfig) {
+    init(config: AppConfig, sessionID: String) {
         self.config = config
-        self.sessionID = UserDefaults.standard.string(forKey: Connection.sessionKey) ?? Connection.makeSessionID()
+        self.sessionID = sessionID
         super.init()
-        UserDefaults.standard.set(sessionID, forKey: Connection.sessionKey)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = false
         configuration.timeoutIntervalForRequest = 3600
@@ -79,10 +98,15 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         pathMonitor.start(queue: DispatchQueue(label: "mmcli.path"))
     }
 
+    static func makeSessionID() -> String {
+        UUID().uuidString.lowercased()
+    }
+
     // MARK: Ovládání
 
     /// Aplikace je na obrazovce: připojit a držet spojení.
     func resume() {
+        guard !closed else { return }
         active = true
         retryDelay = 0.3
         guard socket == nil, attempts.isEmpty else { return }
@@ -98,6 +122,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     }
 
     func reconnectNow() {
+        guard !closed else { return }
         teardown()
         active = true
         retryDelay = 0.3
@@ -122,10 +147,56 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// Po konci shellu: navázat novou relací ve stejné kartě.
+    func continueWithNewSession() {
+        guard !closed else { return }
+        startNewSession()
+        expectingNewSession = true
+        if socket != nil { sendAttach() } else { resume() }
+    }
+
+    /// Karta se zavírá: ukončit shell na Macu a spojení. Vrací false, když shell ukončit nešlo
+    /// (bez spojení), pak ho má ukončit jiné připojení přes `killRemoteSessions`.
+    @discardableResult
+    func close() -> Bool {
+        guard !closed else { return true }
+        closed = true
+        active = false
+        pathMonitor.cancel()
+        failUploads(.connectionLost)
+        let delivered = attached
+        if attached, let socket {
+            let data = (try? JSONSerialization.data(withJSONObject: ["type": "kill"])) ?? Data()
+            let text = String(decoding: data, as: UTF8.self)
+            retryItem?.cancel()
+            attemptTimeout?.cancel()
+            stopPing()
+            attempts.forEach { $0.task.cancel(with: .goingAway, reason: nil) }
+            attempts.removeAll()
+            self.socket = nil
+            attached = false
+            socket.send(.string(text)) { _ in
+                DispatchQueue.main.async { socket.cancel(with: .goingAway, reason: nil) }
+            }
+        } else {
+            teardown()
+        }
+        state = .idle
+        return delivered
+    }
+
+    /// Ukončí na Macu relace zavřených karet, které se tehdy nepodařilo ukončit.
+    func killRemoteSessions(_ ids: [String]) {
+        guard attached else { return }
+        for id in ids where id != sessionID {
+            sendJSON(["type": "killSession", "session": id])
+        }
+    }
+
     func send(_ bytes: ArraySlice<UInt8>) {
         let data = Data(bytes)
         guard let socket, attached else {
-            if pendingInput.count + data.count <= 4096 { pendingInput.append(data) }
+            if pendingInput.count + data.count <= 16 * 1024 { pendingInput.append(data) }
             return
         }
         socket.send(.data(data)) { [weak self] error in
@@ -137,6 +208,10 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    func send(text: String) {
+        send(ArraySlice(Array(text.utf8)))
+    }
+
     func resize(cols: Int, rows: Int) {
         guard cols > 0, rows > 0, cols != self.cols || rows != self.rows else { return }
         self.cols = cols
@@ -144,10 +219,21 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         if attached { sendJSON(["type": "resize", "cols": cols, "rows": rows]) }
     }
 
+    /// Pošle soubor na Mac (do ~/Library/Caches/MMCLI/uploads), výsledek je cesta k němu.
+    func upload(_ data: Data, name: String, completion: @escaping (Result<String, Error>) -> Void) {
+        guard attached, socket != nil else {
+            completion(.failure(UploadError.notConnected))
+            return
+        }
+        let id = UUID().uuidString
+        uploads[id] = completion
+        sendJSON(["type": "upload", "id": id, "name": name, "data": data.base64EncodedString()])
+    }
+
     // MARK: Navázání spojení
 
     private func connect() {
-        guard active, socket == nil, attempts.isEmpty else { return }
+        guard active, !closed, socket == nil, attempts.isEmpty else { return }
         retryItem?.cancel()
         retryItem = nil
         lastError = nil
@@ -185,7 +271,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func scheduleRetry() {
-        guard active else { return }
+        guard active, !closed else { return }
         retryItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.retryItem = nil
@@ -209,6 +295,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
             socket.cancel(with: .goingAway, reason: nil)
         }
         attached = false
+        failUploads(.connectionLost)
     }
 
     private func socketLost(_ reason: String?) {
@@ -216,6 +303,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         socket = nil
         attached = false
         stopPing()
+        failUploads(.connectionLost)
         lost.cancel(with: .goingAway, reason: nil)
         state = .waiting(reason: reason ?? "Spojení přerušeno")
         retryDelay = 0.3
@@ -224,13 +312,20 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
 
     private func pathChanged(_ path: NWPath) {
         pathSatisfied = path.status == .satisfied
-        guard active, pathSatisfied else { return }
+        guard active, !closed, pathSatisfied else { return }
         if socket != nil {
             ping() // jiná síť: ověřit, že staré spojení ještě žije
         } else if case .waiting = state, attempts.isEmpty {
             retryDelay = 0.3
             connect()
         }
+    }
+
+    private func failUploads(_ error: UploadError) {
+        guard !uploads.isEmpty else { return }
+        let pending = uploads
+        uploads.removeAll()
+        pending.values.forEach { $0(.failure(error)) }
     }
 
     // MARK: URLSession
@@ -374,15 +469,20 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
             state = .connected(host: socketHost)
             flushPendingInput()
         case "exit":
-            if !restartRequested { delegate?.connection(self, notice: "relace skončila") }
-            startNewSession()
-            expectingNewSession = true
-            sendAttach()
+            attached = false
+            if restartRequested {
+                startNewSession()
+                expectingNewSession = true
+                sendAttach()
+            } else {
+                delegate?.connection(self, sessionEndedWith: (json["code"] as? Int) ?? 0)
+            }
         case "detached":
             guard let taken = socket else { return }
             socket = nil
             attached = false
             stopPing()
+            failUploads(.connectionLost)
             taken.cancel(with: .goingAway, reason: nil)
             state = .paused(reason: "Terminál převzalo jiné připojení")
         case "denied":
@@ -390,8 +490,19 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
             socket = nil
             attached = false
             stopPing()
+            failUploads(.connectionLost)
             refused.cancel(with: .goingAway, reason: nil)
             state = .paused(reason: "Mac odmítl klíč aplikace")
+        case "uploaded":
+            guard let id = json["id"] as? String, let done = uploads.removeValue(forKey: id) else { return }
+            if let path = json["path"] as? String {
+                done(.success(path))
+            } else {
+                done(.failure(UploadError.failed("Mac nevrátil cestu k souboru")))
+            }
+        case "uploadFailed":
+            guard let id = json["id"] as? String, let done = uploads.removeValue(forKey: id) else { return }
+            done(.failure(UploadError.failed(json["reason"] as? String ?? "Nahrání selhalo")))
         default:
             break
         }
@@ -399,9 +510,9 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
 
     private func startNewSession() {
         sessionID = Connection.makeSessionID()
-        UserDefaults.standard.set(sessionID, forKey: Connection.sessionKey)
         offset = 0
         attached = false
+        delegate?.connection(self, didChangeSessionID: sessionID)
     }
 
     private func sendAttach() {
@@ -449,9 +560,5 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
                 if let error { self.socketLost(self.describe(error).text) }
             }
         }
-    }
-
-    private static func makeSessionID() -> String {
-        UUID().uuidString.lowercased()
     }
 }

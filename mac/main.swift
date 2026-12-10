@@ -8,11 +8,17 @@
 // Protokol: binární zprávy jsou surová data terminálu (oběma směry), textové zprávy JSON:
 //   klient → server  {"type":"attach","token":t,"session":id,"offset":n,"cols":c,"rows":r}
 //                    {"type":"resize","cols":c,"rows":r}
-//                    {"type":"kill"}
+//                    {"type":"kill"}                         ukončí připojenou relaci
+//                    {"type":"killSession","session":id}     ukončí jinou relaci (zavřená karta)
+//                    {"type":"upload","id":x,"name":n,"data":base64}   soubor z telefonu na Mac
 //   server → klient  {"type":"attached","mode":"new|resume|replay","offset":n}
 //                    {"type":"exit","code":n}
 //                    {"type":"detached"}           relaci převzalo jiné připojení
 //                    {"type":"denied"}             špatný klíč
+//                    {"type":"uploaded","id":x,"path":p} / {"type":"uploadFailed","id":x,"reason":r}
+//
+// Shell (zsh) v relaci hlásí aplikaci neviditelnými sekvencemi OSC 7722 složku a běžící příkaz,
+// viz shellIntegration níže.
 
 import Darwin
 import Foundation
@@ -23,6 +29,8 @@ let queue = DispatchQueue(label: "mmcli.server")
 let ringCapacity = 512 * 1024
 let maxSessions = 12
 let idleSessionLifetime: TimeInterval = 7 * 24 * 3600
+let maxUploadBytes = 25 * 1024 * 1024
+let uploadLifetime: TimeInterval = 7 * 24 * 3600
 
 // MARK: - Záznam
 
@@ -96,17 +104,106 @@ func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     return diff == 0
 }
 
+// MARK: - Integrace shellu
+
+/// Načte se místo ~/.zshenv (server nastaví ZDOTDIR na svou složku), hned vrátí původní ZDOTDIR
+/// a načte vlastní ~/.zshenv, takže se dál načítá běžné nastavení zsh beze změny. K tomu přidá dva
+/// háčky, které aplikaci hlásí neviditelnými sekvencemi OSC 7722 složku a běžící příkaz.
+let shellIntegration = #"""
+# MM CLI: integrace shellu pro aplikaci v iPhonu. Načítá ji jen MM CLI Server (přes ZDOTDIR).
+if [[ -n "${MMCLI_ZDOTDIR+x}" ]]; then
+  ZDOTDIR=$MMCLI_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+unset MMCLI_ZDOTDIR
+if [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]]; then
+  builtin source "${ZDOTDIR:-$HOME}/.zshenv"
+fi
+
+if [[ -o interactive ]]; then
+  typeset -g _mmcli_running=''
+  _mmcli_precmd() {
+    local ret=$?
+    if [[ -n $_mmcli_running ]]; then
+      builtin printf '\e]7722;done;%s\a' "$ret"
+      _mmcli_running=''
+    fi
+    builtin printf '\e]7722;cwd;%s\a' "${PWD//[[:cntrl:]]/}"
+  }
+  _mmcli_preexec() {
+    _mmcli_running=1
+    local cmd=${1//[[:cntrl:]]/ }
+    builtin printf '\e]7722;cmd;%s\a' "${cmd[1,300]}"
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _mmcli_precmd
+  add-zsh-hook preexec _mmcli_preexec
+fi
+"""#
+
+func shellIntegrationDirectory() -> URL {
+    supportDirectory().appendingPathComponent("zsh", isDirectory: true)
+}
+
+func installShellIntegration() {
+    let dir = shellIntegrationDirectory()
+    let file = dir.appendingPathComponent(".zshenv")
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if (try? String(contentsOf: file, encoding: .utf8)) != shellIntegration {
+            try shellIntegration.write(to: file, atomically: true, encoding: .utf8)
+        }
+    } catch {
+        log("Integraci shellu nejde uložit: \(error)")
+    }
+}
+
+// MARK: - Soubory z telefonu
+
+func uploadsDirectory() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/MMCLI/uploads", isDirectory: true)
+}
+
+/// Uloží soubor z telefonu (fotku pro Clauda apod.) a vrátí jeho cestu na Macu.
+func saveUpload(name: String, data: Data) throws -> String {
+    let dir = uploadsDirectory()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let ext = (name as NSString).pathExtension.lowercased()
+    let safeExt = ext.count <= 5 && !ext.isEmpty && ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) ? ext : "bin"
+    let stem = ((name as NSString).deletingPathExtension as NSString).lastPathComponent
+    let safeStem = String(stem.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(24))
+    let stamp = DateFormatter()
+    stamp.locale = Locale(identifier: "en_US_POSIX")
+    stamp.dateFormat = "yyyyMMdd-HHmmss"
+    let random = String(UInt32.random(in: 0..<0xFFFF), radix: 16)
+    let file = dir.appendingPathComponent("\(safeStem.isEmpty ? "soubor" : safeStem)-\(stamp.string(from: Date()))-\(random).\(safeExt)")
+    try data.write(to: file, options: [.atomic])
+    return file.path
+}
+
+func removeOldUploads() {
+    let dir = uploadsDirectory()
+    let limit = Date().addingTimeInterval(-uploadLifetime)
+    guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+    for file in files {
+        let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+        if date < limit { try? FileManager.default.removeItem(at: file) }
+    }
+}
+
 // MARK: - Pseudoterminál
 
 /// Spustí přihlašovací shell uživatele v novém pseudoterminálu. Vrací pid a řídicí konec.
-func spawnShell(cols: UInt16, rows: UInt16) -> (pid: pid_t, master: Int32)? {
+func spawnShell(sessionID: String, cols: UInt16, rows: UInt16) -> (pid: pid_t, master: Int32)? {
     guard let pw = getpwuid(getuid()) else { return nil }
     let shell = String(cString: pw.pointee.pw_shell)
     let home = String(cString: pw.pointee.pw_dir)
     let user = String(cString: pw.pointee.pw_name)
 
     var env = ProcessInfo.processInfo.environment
-    for key in ["MMCLI_HOME", "XPC_SERVICE_NAME", "XPC_FLAGS", "__CFBundleIdentifier", "OLDPWD", "PWD"] {
+    for key in ["MMCLI_HOME", "MMCLI_ZDOTDIR", "XPC_SERVICE_NAME", "XPC_FLAGS", "__CFBundleIdentifier", "OLDPWD", "PWD"] {
         env.removeValue(forKey: key)
     }
     env["HOME"] = home
@@ -116,10 +213,16 @@ func spawnShell(cols: UInt16, rows: UInt16) -> (pid: pid_t, master: Int32)? {
     env["TERM"] = "xterm-256color"
     env["COLORTERM"] = "truecolor"
     env["TERM_PROGRAM"] = "MM-CLI"
+    env["MMCLI_SESSION"] = sessionID
     env["LANG"] = env["LANG"] ?? "cs_CZ.UTF-8"
     env["LC_CTYPE"] = env["LC_CTYPE"] ?? "UTF-8"
     // Přihlašovací shell si PATH doplní sám (path_helper v /etc/zprofile a ~/.zprofile).
     env["PATH"] = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    // zsh načte nejdřív integraci MM CLI, ta vrátí původní ZDOTDIR (viz shellIntegration).
+    if (shell as NSString).lastPathComponent == "zsh" {
+        if let original = env["ZDOTDIR"] { env["MMCLI_ZDOTDIR"] = original }
+        env["ZDOTDIR"] = shellIntegrationDirectory().path
+    }
 
     // Všechno, co potomek po fork() potřebuje, se připraví předem: mezi fork a exec
     // smí běžet jen systémová volání.
@@ -189,7 +292,7 @@ final class Session {
     var onFinish: ((Session) -> Void)?
 
     init?(id: String, cols: UInt16, rows: UInt16) {
-        guard let spawned = spawnShell(cols: max(cols, 2), rows: max(rows, 2)) else { return nil }
+        guard let spawned = spawnShell(sessionID: id, cols: max(cols, 2), rows: max(rows, 2)) else { return nil }
         self.id = id
         self.pid = spawned.pid
         self.master = spawned.master
@@ -430,6 +533,24 @@ final class Client {
             session?.resize(cols: dimension("cols", 80), rows: dimension("rows", 25))
         case "kill":
             session?.terminate()
+        case "killSession":
+            guard let id = json["session"] as? String, let target = Registry.shared.sessions[id] else { return }
+            if let owner = target.client, owner !== self { return } // používá ji jiné připojení
+            target.terminate()
+        case "upload":
+            let requestID = json["id"] as? String ?? ""
+            guard let encoded = json["data"] as? String,
+                  let data = Data(base64Encoded: encoded), !data.isEmpty, data.count <= maxUploadBytes else {
+                sendJSON(["type": "uploadFailed", "id": requestID, "reason": "Soubor je poškozený nebo moc velký"])
+                return
+            }
+            do {
+                let path = try saveUpload(name: json["name"] as? String ?? "soubor", data: data)
+                log("Klient #\(number) nahrál \(data.count) B do \(path)")
+                sendJSON(["type": "uploaded", "id": requestID, "path": path])
+            } catch {
+                sendJSON(["type": "uploadFailed", "id": requestID, "reason": "Na Mac nejde zapisovat"])
+            }
         default:
             break
         }
@@ -578,6 +699,8 @@ setvbuf(stdout, nil, _IOLBF, 0)
 signal(SIGPIPE, SIG_IGN)
 
 let config = loadConfig()
+installShellIntegration()
+removeOldUploads()
 
 let tls = NWProtocolTLS.Options()
 guard let secIdentity = sec_identity_create(config.identity) else {
@@ -599,7 +722,7 @@ parameters.allowLocalEndpointReuse = true
 
 let webSocket = NWProtocolWebSocket.Options()
 webSocket.autoReplyPing = true
-webSocket.maximumMessageSize = 4 * 1024 * 1024
+webSocket.maximumMessageSize = 36 * 1024 * 1024 // fotka v base64
 parameters.defaultProtocolStack.applicationProtocols.insert(webSocket, at: 0)
 
 let listener: NWListener
@@ -629,7 +752,10 @@ listener.start(queue: queue)
 
 let idleTimer = DispatchSource.makeTimerSource(queue: queue)
 idleTimer.schedule(deadline: .now() + 3600, repeating: 3600)
-idleTimer.setEventHandler { Registry.shared.collectIdle() }
+idleTimer.setEventHandler {
+    Registry.shared.collectIdle()
+    removeOldUploads()
+}
 idleTimer.resume()
 
 let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)

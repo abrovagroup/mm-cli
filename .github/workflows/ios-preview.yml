@@ -1,0 +1,49 @@
+name: iPhone náhled
+
+# Snímky obrazovek aplikace ze simulátoru (s opravdovým serverem na runneru). Spouští se ručně.
+on:
+  workflow_dispatch:
+
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Projekt
+        working-directory: ios
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Sestavení pro simulátor
+        working-directory: ios
+        run: |
+          if ! xcodebuild -project MMCLI.xcodeproj -scheme MMCLI -configuration Debug -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+              -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO \
+              build > build.log 2>&1; then
+            grep -E "error:|fatal error" build.log | sort -u | head -80
+            tail -40 build.log
+            exit 1
+          fi
+          grep -E "warning:.*/ios/Sources/" build.log | sort -u | head -40 || true
+
+      - name: Náhledy
+        run: sh ios/scripts/preview.sh ios/build/Build/Products/Debug-iphonesimulator/MMCLI.app "$RUNNER_TEMP/nahledy"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mmcli-nahledy-${{ matrix.runner }}
+          path: ${{ runner.temp }}/nahledy
+          retention-days: 14

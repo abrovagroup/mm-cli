@@ -4,7 +4,8 @@ import UIKit
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        true
+        Notifier.shared.configure() // musí být hned, ať dorazí i klepnutí na oznámení, které aplikaci spustilo
+        return true
     }
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
@@ -17,14 +18,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private var controller: TerminalViewController?
+    private var controller: MainViewController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        let controller = TerminalViewController()
+        let theme = Theme.current
+        let controller = MainViewController()
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = controller
-        window.backgroundColor = Theme.background
+        window.overrideUserInterfaceStyle = theme.userInterfaceStyle
+        window.tintColor = theme.accent
+        window.backgroundColor = theme.background
         window.makeKeyAndVisible()
         self.window = window
         self.controller = controller
@@ -32,6 +36,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         controller?.appBecameActive()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        controller?.appWillResignActive()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

@@ -7,6 +7,8 @@ final class Probe: ConnectionDelegate {
     var states: [Connection.State] = []
     var resets = 0
     var notices: [String] = []
+    var ended: [Int] = []
+    var restartOnExit = true
 
     func connection(_ connection: Connection, didChange state: Connection.State) { states.append(state) }
     func connection(_ connection: Connection, didReceive data: Data) {
@@ -14,13 +16,18 @@ final class Probe: ConnectionDelegate {
     }
     func connectionShouldReset(_ connection: Connection) { resets += 1; output = "" }
     func connection(_ connection: Connection, notice: String) { notices.append(notice) }
+    func connection(_ connection: Connection, sessionEndedWith code: Int) {
+        ended.append(code)
+        notices.append("relace skončila")
+        if restartOnExit { connection.continueWithNewSession() }
+    }
+    func connection(_ connection: Connection, didChangeSessionID sessionID: String) {}
 }
 
 let env = ProcessInfo.processInfo.environment
 let port = Int(env["MM_PORT"] ?? "7799")!
 let token = env["MM_TOKEN"]!
 let pin = env["MM_PIN"]!
-UserDefaults.standard.removeObject(forKey: "sessionID")
 UserDefaults.standard.removeObject(forKey: "hostsOverride")
 
 func config(token: String = token, pin: String = pin, hosts: [String] = ["10.255.255.1", "127.0.0.1"]) -> AppConfig {
@@ -43,12 +50,18 @@ func wait(_ timeout: TimeInterval = 5, until condition: () -> Bool) -> Bool {
     return condition()
 }
 
+/// Výstup bez neviditelných hlášení shellu (OSC 7722).
+func plain(_ text: String) -> String {
+    text.replacingOccurrences(of: "\u{1b}\\]7722;[^\u{7}]*\u{7}", with: "", options: .regularExpression)
+}
+
 func isConnected(_ c: Connection) -> Bool { if case .connected = c.state { return true }; return false }
 func type(_ c: Connection, _ text: String) { c.send(ArraySlice(Array(text.utf8))) }
 
 print("1) připojení přes závod adres a příkazy v shellu")
 let probe = Probe()
-let conn = Connection(config: config())
+let sharedID = Connection.makeSessionID()
+let conn = Connection(config: config(), sessionID: sharedID)
 conn.delegate = probe
 conn.resize(cols: 100, rows: 30)
 conn.resume()
@@ -71,11 +84,11 @@ check(wait { isConnected(conn) }, "znovu připojeno")
 check(wait { probe.output.contains("PO-NAVRATU") }, "výstup z doby bez spojení dorazil")
 check(probe.resets == 0, "terminál se nemazal (navázáno na offset)")
 check(probe.output.hasPrefix(before), "starý obsah zůstal, nic se neopakovalo")
-check(probe.output.components(separatedBy: "MMTEST-42").count == 2 && probe.output.components(separatedBy: "PO-NAVRATU").count == 3, "nic se neposlalo dvakrát")
+check(plain(probe.output).components(separatedBy: "MMTEST-42").count == 2 && plain(probe.output).components(separatedBy: "PO-NAVRATU").count == 3, "nic se neposlalo dvakrát")
 
 print("3) studený start aplikace: celá historie relace")
 let probe2 = Probe()
-let conn2 = Connection(config: config())
+let conn2 = Connection(config: config(), sessionID: sharedID)
 conn2.delegate = probe2
 conn2.resume()
 check(wait { isConnected(conn2) }, "druhé připojení ke stejné relaci")
@@ -100,7 +113,7 @@ conn2.suspend()
 
 print("6) cizí certifikát se odmítne")
 let probe3 = Probe()
-let bad = Connection(config: config(pin: String(repeating: "0", count: 64), hosts: ["127.0.0.1"]))
+let bad = Connection(config: config(pin: String(repeating: "0", count: 64), hosts: ["127.0.0.1"]), sessionID: Connection.makeSessionID())
 bad.delegate = probe3
 bad.resume()
 check(wait { bad.state == .waiting(reason: "Certifikát Macu nesouhlasí") }, "stav: \(bad.state)")
@@ -108,7 +121,7 @@ bad.suspend()
 
 print("7) špatný klíč se odmítne")
 let probe4 = Probe()
-let wrong = Connection(config: config(token: String(repeating: "a", count: 64), hosts: ["127.0.0.1"]))
+let wrong = Connection(config: config(token: String(repeating: "a", count: 64), hosts: ["127.0.0.1"]), sessionID: Connection.makeSessionID())
 wrong.delegate = probe4
 wrong.resume()
 check(wait(2) { wrong.state == .paused(reason: "Mac odmítl klíč aplikace") }, "stav: \(wrong.state)")
@@ -117,7 +130,7 @@ wrong.suspend()
 
 print("8) velký výstup (1,3 MB) a obnova zkrácené historie")
 let probe5 = Probe()
-let big = Connection(config: config(hosts: ["127.0.0.1"]))
+let big = Connection(config: config(hosts: ["127.0.0.1"]), sessionID: Connection.makeSessionID())
 big.delegate = probe5
 big.resume()
 check(wait { isConnected(big) }, "připojeno")
@@ -130,8 +143,7 @@ if let first = lines.firstIndex(of: "1") {
 }
 big.suspend()
 let probe6 = Probe()
-UserDefaults.standard.set(big.sessionID, forKey: "sessionID")
-let cold = Connection(config: config(hosts: ["127.0.0.1"]))
+let cold = Connection(config: config(hosts: ["127.0.0.1"]), sessionID: big.sessionID)
 cold.delegate = probe6
 cold.resume()
 check(wait { isConnected(cold) }, "studený start ke stejné relaci")
@@ -140,6 +152,56 @@ check(probe6.resets == 1, "zkrácená historie: terminál se vyčistil a obsah s
 check(probe6.output.utf8.count <= 576 * 1024 + 4096, "poslalo se nejvýš 576 kB (\(probe6.output.utf8.count) B)")
 check(!probe6.output.hasPrefix("\n"), "začíná celým řádkem")
 cold.suspend()
+
+print("9) integrace shellu: složka, příkaz a jeho konec (OSC 7722)")
+let probe7 = Probe()
+let shell = Connection(config: config(hosts: ["127.0.0.1"]), sessionID: Connection.makeSessionID())
+shell.delegate = probe7
+shell.resume()
+check(wait { isConnected(shell) }, "připojeno")
+check(wait(8) { probe7.output.contains("\u{1b}]7722;cwd;/Users/\(NSUserName())\u{7}") }, "hlásí domovskou složku")
+type(shell, "cd /tmp; sh -c 'exit 3'\r")
+check(wait { probe7.output.contains("\u{1b}]7722;cmd;cd /tmp; sh -c 'exit 3'\u{7}") }, "hlásí spuštěný příkaz")
+check(wait { probe7.output.contains("\u{1b}]7722;done;3\u{7}") }, "hlásí konec příkazu s kódem 3")
+check(wait { probe7.output.contains("\u{1b}]7722;cwd;/private/tmp\u{7}") || probe7.output.contains("\u{1b}]7722;cwd;/tmp\u{7}") }, "hlásí novou složku")
+type(shell, "echo \"ZD=(${ZDOTDIR-nic}) MZ=(${MMCLI_ZDOTDIR-nic}) S=(${MMCLI_SESSION:0:8})\"\r")
+let zdExpected = "ZD=(nic) MZ=(nic) S=(\(shell.sessionID.prefix(8)))"
+check(wait { probe7.output.contains(zdExpected) }, "ZDOTDIR je vrácený, MMCLI_SESSION nastavené")
+if !probe7.output.contains(zdExpected) { print(plain(probe7.output).suffix(400).debugDescription) }
+
+print("10) fotka z telefonu se uloží na Mac")
+var uploaded: Result<String, Error>?
+let photo = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+shell.upload(photo, name: "Fotka 1.JPG") { uploaded = $0 }
+check(wait { uploaded != nil }, "server odpověděl")
+if case .success(let path)? = uploaded {
+    check(path.contains("/Library/Caches/MMCLI/uploads/fotka1-") && path.hasSuffix(".jpg"), "cesta \(path)")
+    check((try? Data(contentsOf: URL(fileURLWithPath: path))) == photo, "obsah souboru sedí")
+    try? FileManager.default.removeItem(atPath: path)
+} else {
+    check(false, "nahrání: \(String(describing: uploaded))")
+}
+
+print("11) zavření karty ukončí shell, osiřelou relaci ukončí jiné spojení")
+let orphanID = Connection.makeSessionID()
+let probe8 = Probe()
+let orphan = Connection(config: config(hosts: ["127.0.0.1"]), sessionID: orphanID)
+orphan.delegate = probe8
+orphan.resume()
+check(wait { isConnected(orphan) }, "osiřelá relace běží")
+orphan.suspend()
+shell.killRemoteSessions([orphanID])
+wait(1) { false }
+let probe9 = Probe()
+probe9.restartOnExit = false
+let back = Connection(config: config(hosts: ["127.0.0.1"]), sessionID: orphanID)
+back.delegate = probe9
+back.resume()
+check(wait { isConnected(back) }, "znovu připojeno ke stejnému ID")
+check(wait { probe9.output.contains("7722;cwd;") }, "běží nový shell")
+check(probe9.output.utf8.count < 4000, "stará relace byla ukončená (nová začíná načisto)")
+check(back.close(), "close() ukončil shell přes spojení")
+shell.close()
 
 print(failures == 0 ? "\nVšechno prošlo." : "\nChyb: \(failures)")
 exit(failures == 0 ? 0 : 1)
