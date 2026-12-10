@@ -28,7 +28,7 @@ jobs:
       - name: Sestavení pro simulátor
         working-directory: ios
         run: |
-          if ! xcodebuild -project MMCLI.xcodeproj -scheme MMCLI -configuration Debug -sdk iphonesimulator \
+          if ! xcodebuild -project MMCLI.xcodeproj -scheme MMCLI -configuration Release -sdk iphonesimulator \
               -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
               -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO \
               build > build.log 2>&1; then
@@ -39,7 +39,7 @@ jobs:
           grep -E "warning:.*/ios/Sources/" build.log | sort -u | head -40 || true
 
       - name: Náhledy
-        run: sh ios/scripts/preview.sh ios/build/Build/Products/Debug-iphonesimulator/MMCLI.app "$RUNNER_TEMP/nahledy"
+        run: sh ios/scripts/preview.sh ios/build/Build/Products/Release-iphonesimulator/MMCLI.app "$RUNNER_TEMP/nahledy"
 
       - uses: actions/upload-artifact@v4
         if: always()
