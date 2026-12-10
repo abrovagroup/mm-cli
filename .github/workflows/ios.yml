@@ -1,0 +1,49 @@
+name: iPhone
+
+# Sestaví aplikaci pro iPhone bez podpisu. Podepisuje se (a klíč k Macu se do ní vkládá) až na Macu
+# vlastníka skriptem ios/scripts/sign-install.sh, takže v repozitáři ani v cloudu nejsou žádná tajemství.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Projekt
+        working-directory: ios
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Sestavení
+        working-directory: ios
+        run: |
+          if ! xcodebuild -project MMCLI.xcodeproj -scheme MMCLI -configuration Release -sdk iphoneos \
+              -destination 'generic/platform=iOS' -derivedDataPath build \
+              -skipPackagePluginValidation -skipMacroValidation \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              build > build.log 2>&1; then
+            grep -E "error:|fatal error" build.log | sort -u | head -80
+            tail -60 build.log
+            exit 1
+          fi
+          grep -E "warning:.*/ios/Sources/" build.log | sort -u | head -40 || true
+          tail -3 build.log
+          ls -la build/Build/Products/Release-iphoneos/
+
+      - name: Balíček
+        run: ditto -c -k --sequesterRsrc --keepParent ios/build/Build/Products/Release-iphoneos/MMCLI.app MMCLI-unsigned.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmcli-ios-unsigned
+          path: MMCLI-unsigned.zip
+          retention-days: 30
