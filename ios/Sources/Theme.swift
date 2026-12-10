@@ -17,10 +17,17 @@ enum Theme {
     }
 
     /// 16 barev ANSI: černá, červená, zelená, žlutá, modrá, purpurová, azurová, bílá, pak jasné.
-    static let ansi: [SwiftTerm.Color] = [
+    private static let ansiHex: [UInt32] = [
         0x1C1E23, 0xE06C6C, 0x8FC98B, 0xE5C07B, 0x6FA8F5, 0xC792EA, 0x5FC7C7, 0xC8CCD4,
         0x5C6370, 0xFF8A8A, 0xA8E2A3, 0xF2D58A, 0x93BFFF, 0xDAABF5, 0x82DFDF, 0xF5F6F8,
-    ].map { hex in
-        SwiftTerm.Color(red8: UInt16((hex >> 16) & 0xFF), green8: UInt16((hex >> 8) & 0xFF), blue8: UInt16(hex & 0xFF))
+    ]
+
+    static let ansi: [SwiftTerm.Color] = ansiHex.map(terminalColor)
+
+    private static func terminalColor(_ hex: UInt32) -> SwiftTerm.Color {
+        let red = UInt16((hex >> 16) & 0xFF)
+        let green = UInt16((hex >> 8) & 0xFF)
+        let blue = UInt16(hex & 0xFF)
+        return SwiftTerm.Color(red8: red, green8: green, blue8: blue)
     }
 }
