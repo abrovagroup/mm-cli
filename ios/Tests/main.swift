@@ -58,6 +58,17 @@ func plain(_ text: String) -> String {
 func isConnected(_ c: Connection) -> Bool { if case .connected = c.state { return true }; return false }
 func type(_ c: Connection, _ text: String) { c.send(ArraySlice(Array(text.utf8))) }
 
+let rule = String(repeating: "─", count: 255)
+let padding = String(repeating: " ", count: 255)
+let conversation = "❯ Dotaz\n\(padding)\n⏺ První řádek\n  pokračuje.\n  ⎿ Test 1\n  ⎿ Test 2\n\(rule)\n❯ \n\(rule)\nmodel"
+let blocks = AgentScreen.blocks(conversation)
+check(blocks == [.init(style: .question, text: "Dotaz"), .init(style: .answer, text: "První řádek pokračuje."),
+                 .init(style: .tool, text: "Test 1\nTest 2")], "čtení konverzace s 255 sloupci a výpisem nástroje")
+check(AgentScreen.identify(title: nil, screen: "› Dotaz\n• Odpověď") == .codex &&
+      AgentScreen.identify(title: nil, screen: conversation) == .claude, "rozpoznání obou agentů z obrazovky")
+check(AgentScreen.blocks("```swift\n    let x = 1\n\(rule)\n```\n1. Povolit\n2. Zrušit").map(\.text) ==
+      ["    let x = 1\n" + rule, "1. Povolit", "2. Zrušit"], "odsazení kódu a volby potvrzení zůstanou čitelné")
+
 print("1) připojení přes závod adres a příkazy v shellu")
 let probe = Probe()
 let sharedID = Connection.makeSessionID()

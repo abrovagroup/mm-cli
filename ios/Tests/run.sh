@@ -17,7 +17,7 @@ PIN=$(openssl x509 -in "$WORK/cert.pem" -outform der | shasum -a 256 | cut -d' '
 
 swiftc -O -swift-version 5 -target arm64-apple-macos15.0 mac/main.swift mac/Desktop.swift -o "$WORK/server"
 swiftc -swift-version 5 -target arm64-apple-macos15.0 \
-  ios/Sources/AppConfig.swift ios/Sources/Connection.swift ios/Tests/main.swift -o "$WORK/test"
+  ios/Sources/AppConfig.swift ios/Sources/AgentScreen.swift ios/Sources/Connection.swift ios/Tests/main.swift -o "$WORK/test"
 
 MMCLI_HOME="$WORK" "$WORK/server" > "$WORK/server.log" 2>&1 &
 SERVER=$!

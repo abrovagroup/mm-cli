@@ -71,6 +71,7 @@ shot() {
   echo "náhled: $NAME"
 }
 
+shot 0-cteni 8 -MMReader
 shot 1-karty 9
 shot 2-klavesnice 9 -MMFirst -MMKeyboard
 shot 3-bublina 8 -MMFirst -MMToast

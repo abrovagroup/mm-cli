@@ -121,6 +121,7 @@ struct SessionRecord: Codable, Equatable {
     var name: String?
     var lastTitle: String?
     var cwd: String?
+    var prefersReading: Bool?
 }
 
 enum SessionStore {

@@ -14,6 +14,14 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     private let tabBar = SessionTabBar()
     private let container = UIView()
     private let dock = DockView()
+    private let reader = AgentReaderView()
+    private let modeBar = UIStackView()
+    private let agentLabel = UILabel()
+    private let modeControl = UISegmentedControl(items: ["Čtení", "Terminál"])
+    private let replyButton = UIButton(type: .system)
+    private var modeBarHeight: NSLayoutConstraint!
+    private weak var readerSession: TerminalSession?
+
     private let banner = StatusBanner()
     private let toast = ToastView()
     private let scrollButton = RoundGlassButton(symbol: "arrow.down", label: "Na konec výstupu")
@@ -53,8 +61,9 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         container.translatesAutoresizingMaskIntoConstraints = false
         container.clipsToBounds = true
         dock.delegate = self
-        for subview in [container, tabBar, dock, scrollButton, banner, toast] { view.addSubview(subview) }
+        for subview in [container, tabBar, modeBar, dock, replyButton, scrollButton, banner, toast] { view.addSubview(subview) }
 
+        setupReader()
         let safe = view.safeAreaLayoutGuide
         let keyboardTop = view.keyboardLayoutGuide.topAnchor
         let containerStretch = container.bottomAnchor.constraint(equalTo: keyboardTop)
@@ -67,7 +76,11 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
             tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tabBar.heightAnchor.constraint(equalToConstant: 50),
 
-            container.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 2),
+            modeBar.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
+            modeBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            modeBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            modeBarHeight,
+            container.topAnchor.constraint(equalTo: modeBar.bottomAnchor, constant: 2),
             container.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 6),
             container.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -6),
             container.bottomAnchor.constraint(lessThanOrEqualTo: keyboardTop),
@@ -77,7 +90,12 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
             dock.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             dock.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -4),
 
-            banner.topAnchor.constraint(equalTo: tabBar.bottomAnchor, constant: 6),
+            replyButton.centerYAnchor.constraint(equalTo: dock.centerYAnchor),
+            replyButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            replyButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            replyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+
+            banner.topAnchor.constraint(equalTo: modeBar.bottomAnchor, constant: 6),
             banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             banner.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -40),
 
@@ -94,7 +112,8 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         banner.onTap = { [weak self] in self?.current?.connection.reconnectNow() }
         scrollButton.button.addAction(UIAction { [weak self] _ in
             Haptics.tap()
-            self?.current?.scrollToBottom()
+            if self?.current?.readsScreen == true { self?.reader.goToEnd() }
+            else { self?.current?.scrollToBottom() }
         }, for: .touchUpInside)
 
         guard let config else {
@@ -126,7 +145,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 MainActor.assumeIsolated { self?.runDemo() }
             }
-        } else if Preferences.shared.keyboardOnLaunch {
+        } else if Preferences.shared.keyboardOnLaunch && current?.readsScreen != true {
             _ = current?.terminalView.becomeFirstResponder()
         }
     }
@@ -190,7 +209,81 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         selected = sessions.firstIndex { $0 === previous } ?? min(selected, sessions.count - 1)
         tabBar.reload(items: sessions.map(tabItem), selected: selected)
         showSelected(animated: false, from: nil, direction: 0)
-        if hadKeyboard { _ = current?.terminalView.becomeFirstResponder() }
+        if hadKeyboard && current?.readsScreen != true { _ = current?.terminalView.becomeFirstResponder() }
+    }
+
+    private func setupReader() {
+        modeBar.translatesAutoresizingMaskIntoConstraints = false
+        modeBar.axis = .horizontal
+        modeBar.alignment = .center
+        modeBar.spacing = 12
+        modeBar.clipsToBounds = true
+        modeBarHeight = modeBar.heightAnchor.constraint(equalToConstant: 0)
+        agentLabel.font = .preferredFont(forTextStyle: .headline)
+        agentLabel.adjustsFontForContentSizeCategory = true
+        modeControl.accessibilityLabel = "Zobrazení relace"
+        modeControl.setContentHuggingPriority(.required, for: .horizontal)
+        modeBar.addArrangedSubview(agentLabel)
+        modeBar.addArrangedSubview(modeControl)
+        modeControl.addAction(UIAction { [weak self] _ in
+            guard let self, let session = self.current else { return }
+            session.setReading(self.modeControl.selectedSegmentIndex == 0)
+            self.refreshChrome()
+        }, for: .valueChanged)
+
+        reader.isHidden = true
+        container.addSubview(reader)
+        NSLayoutConstraint.activate([
+            reader.topAnchor.constraint(equalTo: container.topAnchor),
+            reader.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            reader.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            reader.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        reader.onScroll = { [weak self] aboveEnd in
+            if self?.current?.readsScreen == true { self?.scrollButton.setVisible(aboveEnd) }
+        }
+        replyButton.translatesAutoresizingMaskIntoConstraints = false
+        var style = UIButton.Configuration.tinted()
+        style.cornerStyle = .capsule
+        style.title = "Napsat zprávu"
+        style.image = UIImage(systemName: "square.and.pencil")
+        style.imagePadding = 8
+        replyButton.configuration = style
+        replyButton.isHidden = true
+        replyButton.addAction(UIAction { [weak self] _ in self?.presentComposer() }, for: .touchUpInside)
+    }
+
+    private func updateReader(_ session: TerminalSession) {
+        let reading = session.readsScreen
+        let wasReading = !reader.isHidden
+        if session !== readerSession || wasReading != reading {
+            reader.reset()
+            readerSession = session
+            scrollButton.setVisible(false)
+        }
+        modeBar.isHidden = !session.hasReadingMode
+        modeBarHeight.constant = session.hasReadingMode ? 42 : 0
+        let name = session.readingAgent?.rawValue ?? "iTerm2"
+        agentLabel.text = name
+        modeControl.selectedSegmentIndex = reading ? 0 : 1
+        reader.isHidden = !reading
+        replyButton.isHidden = !reading
+        dock.isHidden = reading
+        session.terminalView.accessibilityElementsHidden = reading
+        if reading {
+            if session.terminalView.isFirstResponder { _ = session.terminalView.resignFirstResponder() }
+            container.bringSubviewToFront(reader)
+            replyButton.isEnabled = session.connection.isAttached
+            reader.show(session.readingText(), agent: session.readingAgent?.rawValue ?? "Výstup")
+        } else {
+            scrollButton.setVisible(session.isScrolledUp)
+        }
+    }
+
+    private func openKeyboard() {
+        guard let session = current else { return }
+        if session.readsScreen { session.setReading(false); refreshChrome() }
+        _ = session.terminalView.becomeFirstResponder()
     }
 
     private func tabItem(_ session: TerminalSession) -> TabItem {
@@ -227,11 +320,15 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         }
         tabBar.applyTheme()
         dock.applyTheme()
+        agentLabel.textColor = theme.foreground
+        replyButton.tintColor = theme.accent
+        if let current { updateReader(current) }
         setNeedsStatusBarAppearanceUpdate()
     }
 
     @objc private func preferencesChanged() {
         sessions.forEach { $0.applyAppearance() }
+        if let current { updateReader(current) }
         if Theme.current.id != appliedThemeID {
             appliedThemeID = Theme.current.id
             UIView.transition(with: view, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction]) {
@@ -313,7 +410,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
             incoming.alpha = 1
             incoming.transform = .identity
         }
-        if keepKeyboard { _ = incoming.becomeFirstResponder() }
+        if keepKeyboard && !session.readsScreen { _ = incoming.becomeFirstResponder() }
         tabBar.select(selected, animated: animated)
         refreshChrome()
         save()
@@ -400,7 +497,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         let terminal = session.terminalView
         if wasCurrent {
             showSelected(animated: false, from: nil, direction: 0)
-            if hadKeyboard { _ = current?.terminalView.becomeFirstResponder() }
+            if hadKeyboard && current?.readsScreen != true { _ = current?.terminalView.becomeFirstResponder() }
             container.bringSubviewToFront(terminal)
         }
         Motion.spring(0.3, damping: 1, {
@@ -450,7 +547,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
 
     private func refreshChrome() {
         guard let session = current else { return }
-        scrollButton.setVisible(session.isScrolledUp)
+        updateReader(session)
         let state = session.connection.state
         if case .connected = state {
             bannerItem?.cancel()
@@ -530,7 +627,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         case .up:
             if current?.terminalView.isFirstResponder == false {
                 Haptics.tap()
-                _ = current?.terminalView.becomeFirstResponder()
+                if current?.readsScreen == true { presentComposer() } else { openKeyboard() }
             }
         default:
             break
@@ -643,7 +740,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     }
 
     func sessionScrollChanged(_ session: TerminalSession) {
-        if session === current { scrollButton.setVisible(session.isScrolledUp) }
+        if session === current && !session.readsScreen { scrollButton.setVisible(session.isScrolledUp) }
     }
 
     func sessionDidConnect(_ session: TerminalSession) {
@@ -663,7 +760,8 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
 
     func tabBar(_ bar: SessionTabBar, didSelect index: Int) {
         if index == selected {
-            if current?.isScrolledUp == true { current?.scrollToBottom() }
+            if current?.readsScreen == true { reader.goToEnd() }
+            else if current?.isScrolledUp == true { current?.scrollToBottom() }
             return
         }
         select(index)
@@ -744,7 +842,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
                 _ = self?.current?.terminalView.resignFirstResponder()
             }
             : UIAction(title: "Zobrazit klávesnici", image: UIImage(systemName: "keyboard")) { [weak self] _ in
-                _ = self?.current?.terminalView.becomeFirstResponder()
+                self?.openKeyboard()
             }
         let reconnect = UIAction(title: "Znovu připojit", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
             self?.sessions.forEach { $0.connection.reconnectNow() }
@@ -834,7 +932,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     }
 
     func dockShowKeyboard() {
-        _ = current?.terminalView.becomeFirstResponder()
+        openKeyboard()
     }
 
     func dockCompose() {
@@ -950,6 +1048,11 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     // MARK: Ukázka (náhledy z GitHub Actions)
 
     private func runDemo() {
+        if arguments.contains("-MMReader") {
+            let sample = #"\033[2J\033[3J\033[H\033]7722;cmd;codex\007› Které testy už prošly?\n\n• Ověřil jsem připojení k Macu i obnovení relace po výpadku sítě.\n\n  ⎿ Připojení přes TLS: OK\n  ⎿ Obnovení obrazovky: OK\n\n› Jak zopakuju kontrolu?\n\n• Ve složce projektu spusť tento příkaz:\n\n    ios/Tests/run.sh\n\nVýsledek najdeš na posledním řádku výstupu.\n"#
+            addSession(command: "printf " + MainViewController.shellQuote(sample) + "; sleep 900")
+            return
+        }
         current?.run("cd ~ && ls -la")
         addSession(directory: "/tmp", command: "printf '\\033]2;✳ Oprava přihlášení\\007'; sleep 900")
         addSession(directory: "/usr", command: "ls")

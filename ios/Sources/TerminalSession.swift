@@ -59,6 +59,38 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
     }
 
     private var lastDesktopScreen: String?
+    private var desktopAgent: AgentScreen.Agent?
+    private var readerUpdateScheduled = false
+    private var nativeReaderText: String?
+
+    var readingAgent: AgentScreen.Agent? {
+        if connection.isDesktop { return desktopAgent }
+        if isClaude { return .claude }
+        if runningCommand.map(TerminalSession.commandName) == "codex" { return .codex }
+        return nil
+    }
+
+    var hasReadingMode: Bool { connection.isDesktop || readingAgent != nil }
+    var readsScreen: Bool { hasReadingMode && (record.prefersReading ?? (readingAgent != nil)) }
+
+    func setReading(_ enabled: Bool) {
+        record.prefersReading = enabled
+        nativeReaderText = nil
+        host?.sessionRecordChanged(self)
+    }
+
+    func readingText() -> String {
+        if connection.isDesktop { return lastDesktopScreen ?? "" }
+        if let nativeReaderText { return nativeReaderText }
+        let rows = terminalView.terminalContentSnapshot(region: .history(maximumScrollbackRows: 100))?.rows ?? []
+        var text = ""
+        for row in rows {
+            if !row.isWrapped && !text.isEmpty { text += "\n" }
+            text += row.text
+        }
+        nativeReaderText = text
+        return text
+    }
     private var oscObservation: TerminalOscObservation?
     private var lastBell = Date.distantPast
     private var updateScheduled = false
@@ -183,12 +215,15 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
     func showDesktopScreen(_ screen: String) {
         guard screen != lastDesktopScreen else { return }
         lastDesktopScreen = screen
-        // iTerm supplies visible rows as plain text. Reflow them to the phone width.
-        let lines = screen.trimmingCharacters(in: .newlines).components(separatedBy: .newlines)
-        let text = lines.map { line in
-            String(line.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
-        }.joined(separator: "\r\n")
+        desktopAgent = AgentScreen.identify(title: record.lastTitle, screen: screen)
+        // Omit empty cells at the right edge of a wide Mac screen before reflow.
+        let lines = screen.components(separatedBy: .newlines).map { line in
+            String(String(line.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+                .reversed().drop(while: { $0 == " " }).reversed())
+        }
+        let text = lines.joined(separator: "\r\n").trimmingCharacters(in: .newlines)
         terminalView.feed(text: "\u{1b}[3J\u{1b}[H\u{1b}[2J" + text)
+        scheduleUpdate()
     }
     func suspend() { connection.suspend() }
 
@@ -385,6 +420,15 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
 
     func connection(_ connection: Connection, didReceive data: Data) {
         terminalView.feed(byteArray: [UInt8](data)[...])
+        nativeReaderText = nil
+        guard isVisible, readsScreen, !readerUpdateScheduled else { return }
+        readerUpdateScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self else { return }
+            self.readerUpdateScheduled = false
+            self.nativeReaderText = nil
+            if self.isVisible && self.readsScreen { self.scheduleUpdate() }
+        }
     }
 
     func connectionShouldReset(_ connection: Connection) {
