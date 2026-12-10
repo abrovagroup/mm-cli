@@ -15,7 +15,7 @@ openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/i
 printf '{"port":7799,"token":"%s","p12Password":"%s"}\n' "$TOKEN" "$PASS" > "$WORK/config.json"
 PIN=$(openssl x509 -in "$WORK/cert.pem" -outform der | shasum -a 256 | cut -d' ' -f1)
 
-swiftc -O -swift-version 5 -target arm64-apple-macos15.0 mac/main.swift -o "$WORK/server"
+swiftc -O -swift-version 5 -target arm64-apple-macos15.0 mac/main.swift mac/Desktop.swift -o "$WORK/server"
 swiftc -swift-version 5 -target arm64-apple-macos15.0 \
   ios/Sources/AppConfig.swift ios/Sources/Connection.swift ios/Tests/main.swift -o "$WORK/test"
 

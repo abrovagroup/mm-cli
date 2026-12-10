@@ -203,5 +203,32 @@ check(probe9.output.utf8.count < 4000, "stará relace byla ukončená (nová za�
 check(back.close(), "close() ukončil shell přes spojení")
 shell.close()
 
+// Volitelné ověření proti skutečně otevřeným panelům iTerm2, pouze čtení.
+if env["MM_TEST_ITERM"] == "1" {
+    print("12) živý seznam a obsah existující relace iTerm2")
+    let discovery = Connection(config: config(), sessionID: Connection.makeSessionID())
+    var ids = [String]()
+    discovery.onDesktopSnapshot = { entries, _ in ids = entries.compactMap { $0["id"] } }
+    discovery.watchesDesktop = true
+    discovery.resume()
+    check(wait { !ids.isEmpty }, "server objevil otevřené relace iTerm2")
+    check(Set(ids).count == ids.count, "každý panel má vlastní identifikátor")
+    if let id = ids.first {
+        let mirror = Connection(config: config(), sessionID: id)
+        var frames = 0
+        mirror.onDesktopSnapshot = { entries, screen in
+            if screen != nil && entries.contains(where: { $0["id"] == id }) { frames += 1 }
+        }
+        mirror.watchesDesktop = true
+        mirror.resume()
+        check(wait { frames >= 2 }, "obrazovka vybraného panelu se průběžně obnovuje")
+        mirror.suspend()
+        mirror.resume()
+        check(wait { frames >= 3 }, "po návratu se znovu načte stejný panel")
+        mirror.close()
+    }
+    discovery.close()
+}
+
 print(failures == 0 ? "\nVšechno prošlo." : "\nChyb: \(failures)")
 exit(failures == 0 ? 0 : 1)

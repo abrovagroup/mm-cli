@@ -58,6 +58,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
         }
     }
 
+    private var lastDesktopScreen: String?
     private var oscObservation: TerminalOscObservation?
     private var lastBell = Date.distantPast
     private var updateScheduled = false
@@ -111,6 +112,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
     var isBusy: Bool { runningCommand != nil || claudeState == .working || claudeState == .blocked }
 
     var indicator: TabIndicator {
+        if connection.isDesktop && !isVisible { return .idle }
         switch connection.state {
         case .connected:
             break
@@ -170,7 +172,24 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
 
     // MARK: Ovládání
 
-    func resume() { connection.resume() }
+    func resume() {
+        if !connection.isDesktop || isVisible { connection.resume() }
+    }
+
+    func updateDesktopName(_ name: String) {
+        record.lastTitle = name
+    }
+
+    func showDesktopScreen(_ screen: String) {
+        guard screen != lastDesktopScreen else { return }
+        lastDesktopScreen = screen
+        // iTerm supplies visible rows as plain text. Reflow them to the phone width.
+        let lines = screen.trimmingCharacters(in: .newlines).components(separatedBy: .newlines)
+        let text = lines.map { line in
+            String(line.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+        }.joined(separator: "\r\n")
+        terminalView.feed(text: "\u{1b}[3J\u{1b}[H\u{1b}[2J" + text)
+    }
     func suspend() { connection.suspend() }
 
     /// Napíše text do terminálu, jako by ho uživatel psal.
@@ -231,8 +250,8 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
     func close(killRemote: Bool = true) {
         oscObservation = nil
         startupFallback?.cancel()
-        let delivered = connection.close()
-        if killRemote && !delivered {
+        let delivered = connection.close(killRemote: killRemote)
+        if killRemote && !connection.isDesktop && !delivered {
             var pending = SessionStore.pendingKills
             pending.append(record.serverID)
             SessionStore.pendingKills = pending

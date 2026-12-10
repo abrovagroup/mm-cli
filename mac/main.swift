@@ -447,6 +447,10 @@ final class Client {
     private(set) var session: Session?
     private(set) var pendingBytes = 0
     private var closed = false
+    private var desktopID: String?
+    private var snapshotPending = false
+    private var inputPending = false
+    private var desktopInput = Data()
     private var authenticated = false
     var onClose: ((Client) -> Void)?
 
@@ -490,7 +494,18 @@ final class Client {
             switch meta?.opcode {
             case .binary?:
                 guard self.authenticated else { self.close(reason: "data před přihlášením"); return }
-                if let data, !data.isEmpty { self.session?.write(data) }
+                if let data, !data.isEmpty {
+                    if let id = self.desktopID {
+                        guard self.desktopInput.count + data.count <= 256 * 1024 else {
+                            self.close(reason: "příliš mnoho vstupu")
+                            return
+                        }
+                        self.desktopInput.append(data)
+                        self.flushDesktopInput(id: id)
+                    } else {
+                        self.session?.write(data)
+                    }
+                }
             case .text?:
                 if let data { self.handleControl(data) }
             case .close?:
@@ -509,7 +524,7 @@ final class Client {
     private func handleControl(_ data: Data) {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else { return }
-        guard authenticated || type == "attach" else {
+        guard authenticated || type == "attach" || type == "desktopAttach" else {
             close(reason: "zpráva před přihlášením")
             return
         }
@@ -518,7 +533,7 @@ final class Client {
             return UInt16(clamping: n)
         }
         switch type {
-        case "attach":
+        case "attach", "desktopAttach":
             let token = json["token"] as? String ?? ""
             guard constantTimeEqual(Array(token.utf8), config.token) else {
                 log("Klient #\(number) z \(connection.endpoint): špatný klíč")
@@ -527,8 +542,31 @@ final class Client {
             }
             authenticated = true
             guard let id = json["session"] as? String, !id.isEmpty, id.count <= 64 else { return }
+            if type == "desktopAttach" {
+                guard session == nil, id.hasPrefix("iterm:"),
+                      UUID(uuidString: String(id.dropFirst(6))) != nil,
+                      desktopID == nil else { close(reason: "neplatná relace iTerm2"); return }
+                desktopID = String(id.dropFirst(6))
+                sendJSON(["type": "attached", "mode": "mirror"])
+                return
+            }
+            guard desktopID == nil, !id.hasPrefix("iterm:") else { close(reason: "neplatná relace"); return }
             let offset = (json["offset"] as? NSNumber)?.uint64Value ?? 0
             attach(sessionID: id, offset: offset, cols: dimension("cols", 80), rows: dimension("rows", 25))
+        case "desktopSync":
+            guard !snapshotPending else { return }
+            snapshotPending = true
+            let id = desktopID
+            DispatchQueue.main.async {
+                let result = Result { try Desktop.snapshot(id: id) }
+                queue.async {
+                    self.snapshotPending = false
+                    switch result {
+                    case .success(let snapshot): self.sendJSON(snapshot)
+                    case .failure(let error): self.desktopError(error, operation: "sync")
+                    }
+                }
+            }
         case "resize":
             session?.resize(cols: dimension("cols", 80), rows: dimension("rows", 25))
         case "kill":
@@ -553,6 +591,28 @@ final class Client {
             }
         default:
             break
+        }
+    }
+
+    private func desktopError(_ error: Error, operation: String) {
+        let reason = (error as NSError).code == -1743
+            ? "Na Macu povol MM CLI Serveru ovládat iTerm2 v Soukromí a zabezpečení → Automatizace."
+            : "iTerm2 neodpověděl nebo byla relace zavřena."
+        sendJSON(["type": "desktopError", "operation": operation, "reason": reason])
+    }
+
+    private func flushDesktopInput(id: String) {
+        guard !inputPending, !desktopInput.isEmpty, !closed else { return }
+        let text = String(decoding: desktopInput, as: UTF8.self)
+        desktopInput.removeAll()
+        inputPending = true
+        DispatchQueue.main.async {
+            let result = Result { try Desktop.write(text, to: id) }
+            queue.async {
+                self.inputPending = false
+                if case .failure(let error) = result { self.desktopError(error, operation: "input") }
+                self.flushDesktopInput(id: id)
+            }
         }
     }
 
@@ -767,4 +827,4 @@ termSource.setEventHandler {
 }
 termSource.resume()
 
-dispatchMain()
+RunLoop.main.run()

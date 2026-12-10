@@ -1,11 +1,13 @@
 #!/bin/sh
 # Vloží do aplikace klíč a adresy tohoto Macu, podepíše ji vývojářským certifikátem z klíčenky
-# a nahraje ji kabelem do připojeného iPhonu. Nepotřebuje Xcode.
+# a nahraje ji do spárovaného iPhonu přes Wi-Fi nebo USB. Nepotřebuje Xcode.
 #   ios/scripts/sign-install.sh                       poslední úspěšné sestavení z GitHub Actions
-#   ios/scripts/sign-install.sh cesta/k/MMCLI-unsigned.zip
+#   ios/scripts/sign-install.sh --wifi [cesta/k/MMCLI-unsigned.zip]
+#   ios/scripts/sign-install.sh --sign-only [cesta/k/MMCLI-unsigned.zip]   vytvoří .dev/MMCLI.ipa
 # Potřebuje: nainstalovaný server (mac/install.sh), profil „iOS Team Provisioning Profile: *“ s tímto
 # telefonem, k němu certifikát v klíčence, ideviceinstaller (brew install ideviceinstaller) a gh.
 set -eu
+umask 077
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
 SUPPORT="$HOME/Library/Application Support/MM CLI"
@@ -13,6 +15,34 @@ PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 PB=/usr/libexec/PlistBuddy
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mmcli-ios.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
+
+# Vyber jeden cíl před stahováním a podpisem. Stejný UDID použije i instalátor.
+MODE=auto
+case ${1:-} in
+  --wifi) MODE=wifi; shift ;;
+  --usb) MODE=usb; shift ;;
+  --sign-only) MODE=sign; shift ;;
+esac
+[ "$#" -le 1 ] || { echo "Použití: $0 [--wifi|--usb|--sign-only] [MMCLI-unsigned.zip]"; exit 2; }
+if [ "$MODE" != sign ]; then
+  USB=""
+  WIFI=""
+  if [ "$MODE" != wifi ]; then USB=$(idevice_id -l); fi
+  if [ "$MODE" != usb ]; then WIFI=$(idevice_id -n); fi
+  DEVICES=$(printf '%s\n' "$USB" "$WIFI" | awk 'NF' | sort -u)
+  if [ -z "$DEVICES" ]; then
+    echo "Žádný dostupný iPhone. Pro Wi-Fi odemkni telefon na stejné síti. Při prvním párování připoj kabel a ve Finderu zapni zobrazování iPhonu na Wi-Fi."
+    exit 1
+  fi
+  UDID=${MM_UDID:-$DEVICES}
+  if [ "$(printf '%s\n' "$UDID" | wc -l)" -ne 1 ]; then
+    echo "Je dostupných více zařízení. Vyber jedno pomocí MM_UDID:"
+    echo "$DEVICES"
+    exit 1
+  fi
+  printf '%s\n' "$DEVICES" | grep -Fxq -- "$UDID" || { echo "Zvolený iPhone není dostupný."; exit 1; }
+  if printf '%s\n' "$WIFI" | grep -Fxq -- "$UDID"; then MODE=wifi; else MODE=usb; fi
+fi
 
 # 0) Sestavení z GitHubu, pokud nebylo zadané.
 ZIP=${1:-}
@@ -86,9 +116,9 @@ TEAM=$($PB -c "Print :TeamIdentifier:0" "$WORK/profile.plist")
 echo "Profil platí do: $($PB -c "Print :ExpirationDate" "$WORK/profile.plist")"
 
 # 3) Telefon musí být připojený a v profilu.
-UDID=$(idevice_id -l | head -1)
-[ -n "$UDID" ] || { echo "Žádný iPhone není připojený (nebo není odemčený a spárovaný)."; exit 1; }
-grep -qi "$UDID" "$WORK/profile.plist" || { echo "Připojený iPhone v profilu není, je potřeba ho zaregistrovat."; exit 1; }
+if [ "$MODE" != sign ]; then
+  plutil -extract ProvisionedDevices xml1 -o - "$WORK/profile.plist" | grep -Fqi "<string>$UDID</string>" || { echo "Připojený iPhone v profilu není, je potřeba ho zaregistrovat."; exit 1; }
+fi
 
 # 4) Certifikát z profilu, který je v klíčence a platí nejdéle.
 IDENT=""
@@ -138,6 +168,14 @@ mv "$APP" "$WORK/Payload/MMCLI.app"
 (cd "$WORK" && zip -qry MMCLI.ipa Payload)
 cp "$WORK/MMCLI.ipa" .dev/MMCLI.ipa
 chmod 600 .dev/MMCLI.ipa   # obsahuje klíč k Macu
-echo "Nahrávám do telefonu…"
-ideviceinstaller install .dev/MMCLI.ipa
+if [ "$MODE" = sign ]; then
+  echo "Podepsaný balíček pro instalaci: .dev/MMCLI.ipa"
+  exit 0
+fi
+echo "Nahrávám do telefonu ($MODE)…"
+if [ "$MODE" = wifi ]; then
+  ideviceinstaller -n -u "$UDID" install "$WORK/MMCLI.ipa"
+else
+  ideviceinstaller -u "$UDID" install "$WORK/MMCLI.ipa"
+fi
 echo "Hotovo. MM CLI je v telefonu."

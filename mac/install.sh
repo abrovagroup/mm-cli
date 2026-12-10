@@ -45,7 +45,7 @@ fi
 # 2) Sestavení a podpis. Stálý podpis (Developer ID) drží v Soukromí oprávnění i po aktualizaci.
 rm -rf build
 mkdir -p "build/MM CLI Server.app/Contents/MacOS"
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos15.0" main.swift -o "build/MM CLI Server.app/Contents/MacOS/mmcli-server"
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos15.0" main.swift Desktop.swift -o "build/MM CLI Server.app/Contents/MacOS/mmcli-server"
 cp Info.plist "build/MM CLI Server.app/Contents/Info.plist"
 IDENT=$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')
 if [ -n "$IDENT" ]; then

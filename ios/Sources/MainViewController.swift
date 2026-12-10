@@ -8,6 +8,7 @@ import UIKit
 final class MainViewController: UIViewController, TerminalSessionHost, SessionTabBarDelegate, KeyBarActions,
     DockDelegate, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
     private let config: AppConfig?
+    private var desktopError: String?
     private var sessions: [TerminalSession] = []
     private var selected = 0
     private let tabBar = SessionTabBar()
@@ -133,6 +134,18 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     private func makeSession(_ record: SessionRecord, config: AppConfig) -> TerminalSession {
         let session = TerminalSession(record: record, config: config)
         session.host = self
+        session.connection.onDesktopSnapshot = { [weak self, weak session] rows, screen in
+            guard let self, let session, self.current === session else { return }
+            self.desktopError = nil
+            if let screen { session.showDesktopScreen(screen) }
+            self.syncDesktopTabs(rows)
+        }
+        session.connection.onDesktopError = { [weak self] message in
+            guard let self, self.desktopError != message else { return }
+            self.desktopError = message
+            self.toast.show(symbol: "exclamationmark.triangle", tint: Theme.pending,
+                            title: "Synchronizace iTerm2", body: message, onTap: nil)
+        }
         session.keyBar.actions = self
         let terminal = session.terminalView
         terminal.isHidden = true
@@ -147,8 +160,41 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         return session
     }
 
+    private func syncDesktopTabs(_ rows: [[String: String]]) {
+        guard let config = current?.connection.config else { return }
+        let counts = Dictionary(grouping: rows, by: { $0["name"] ?? "" }).mapValues(\.count)
+        var positions = [String: Int]()
+        var ids = Set<String>()
+        var added: [TerminalSession] = []
+        let existing = Dictionary(uniqueKeysWithValues: sessions.map { ($0.record.serverID, $0) })
+        for row in rows {
+            guard let id = row["id"], id.hasPrefix("iterm:"), UUID(uuidString: String(id.dropFirst(6))) != nil,
+                  let name = row["name"], ids.insert(id).inserted else { continue }
+            let tab = existing[id] ?? makeSession(SessionRecord(serverID: id), config: config)
+            positions[name, default: 0] += 1
+            let title = name.isEmpty ? "iTerm2" : name
+            tab.updateDesktopName(counts[name, default: 0] > 1 ? "\(title) · \(positions[name, default: 1])" : title)
+            if existing[id] == nil { added.append(tab) }
+        }
+        let removed = sessions.filter { $0.connection.isDesktop && !ids.contains($0.record.serverID) }
+        guard !added.isEmpty || !removed.isEmpty else { tabBar.update(items: sessions.map(tabItem)); return }
+        let previous = current
+        let hadKeyboard = previous?.terminalView.isFirstResponder == true
+        for tab in removed {
+            tab.close(killRemote: false)
+            tab.terminalView.removeFromSuperview()
+        }
+        sessions.removeAll { $0.connection.isDesktop && !ids.contains($0.record.serverID) }
+        sessions.append(contentsOf: added)
+        if sessions.isEmpty { sessions.append(makeSession(SessionRecord(serverID: Connection.makeSessionID()), config: config)) }
+        selected = sessions.firstIndex { $0 === previous } ?? min(selected, sessions.count - 1)
+        tabBar.reload(items: sessions.map(tabItem), selected: selected)
+        showSelected(animated: false, from: nil, direction: 0)
+        if hadKeyboard { _ = current?.terminalView.becomeFirstResponder() }
+    }
+
     private func tabItem(_ session: TerminalSession) -> TabItem {
-        TabItem(title: session.displayTitle, indicator: session.indicator, attention: session.attention)
+        TabItem(title: session.displayTitle, indicator: session.indicator, attention: session.attention, closable: !session.connection.isDesktop)
     }
 
     private func showMissingConfig() {
@@ -200,6 +246,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         appActive = true
         endBackgroundTask()
         // Vybraná karta první, ostatní hned po ní.
+        current?.connection.watchesDesktop = !demo
         current?.resume()
         sessions.forEach { $0.resume() }
         Notifier.shared.clearBadge()
@@ -207,6 +254,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
 
     func appWillResignActive() {
         appActive = false
+        current?.connection.watchesDesktop = false
     }
 
     /// Na pozadí spojení ještě chvíli drží (dokud iOS dovolí), ať dorazí oznámení o konci práce.
@@ -235,7 +283,12 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     private func showSelected(animated: Bool, from previous: TerminalSession?, direction: CGFloat) {
         guard let session = current else { return }
         let keepKeyboard = previous?.terminalView.isFirstResponder ?? false
-        for item in sessions { item.isVisible = item === session }
+        for item in sessions {
+            item.isVisible = item === session
+            item.connection.watchesDesktop = appActive && !demo && item.isVisible
+            if item.connection.isDesktop && !item.isVisible && item.connection.state != .idle { item.suspend() }
+        }
+        if appActive { session.resume() }
         let incoming = session.terminalView
         incoming.isHidden = false
         container.bringSubviewToFront(incoming)
@@ -286,7 +339,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
 
     private func addSession(directory: String? = nil, command: String? = nil) {
         guard let config else { return }
-        guard sessions.count < MainViewController.maxSessions else {
+        guard sessions.filter({ !$0.connection.isDesktop }).count < MainViewController.maxSessions else {
             Haptics.warning()
             toast.show(symbol: "square.stack.3d.up.slash", tint: Theme.pending, title: "Víc karet nejde",
                        body: "Nejvýš \(MainViewController.maxSessions). Nějakou zavři podržením.", onTap: nil)
@@ -309,7 +362,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
     }
 
     private func requestClose(_ session: TerminalSession) {
-        guard sessions.contains(where: { $0 === session }) else { return }
+        guard !session.connection.isDesktop, sessions.contains(where: { $0 === session }) else { return }
         guard session.isBusy else {
             close(session)
             return
@@ -658,6 +711,9 @@ final class MainViewController: UIViewController, TerminalSessionHost, SessionTa
         guard sessions.indices.contains(index) else { return nil }
         let session = sessions[index]
         let rename = UIAction(title: "Přejmenovat", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.rename(session) }
+        if session.connection.isDesktop {
+            return UIMenu(title: "iTerm2 na Macu", children: [rename])
+        }
         let duplicate = UIAction(title: "Nová karta ve stejné složce", image: UIImage(systemName: "plus.square.on.square"),
                                  attributes: session.cwd == nil ? .disabled : []) { [weak self] _ in
             self?.addSession(directory: session.cwd)

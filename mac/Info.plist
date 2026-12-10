@@ -18,6 +18,8 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>MM CLI zobrazuje otevřené relace iTerm2 v iPhonu a předává do vybrané relace vstup z klávesnice.</string>
 	<key>LSBackgroundOnly</key>
 	<true/>
 </dict>

@@ -4,6 +4,7 @@ struct TabItem: Equatable {
     var title: String
     var indicator: TabIndicator
     var attention: Bool
+    var closable: Bool
 }
 
 @MainActor
@@ -210,7 +211,7 @@ final class SessionTabBar: UIView, UIContextMenuInteractionDelegate {
 
     private func refreshClosable() {
         for (index, chip) in chips.enumerated() {
-            chip.showsClose = index == selectedIndex && chips.count > 1
+            chip.showsClose = index == selectedIndex && chips.count > 1 && chip.item.closable
         }
     }
 

@@ -54,6 +54,34 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
         didSet { if state != oldValue { delegate?.connection(self, didChange: state) } }
     }
 
+    var isDesktop: Bool { sessionID.hasPrefix("iterm:") }
+    var onDesktopSnapshot: (([[String: String]], String?) -> Void)?
+    var onDesktopError: ((String) -> Void)?
+    var watchesDesktop = false {
+        didSet {
+            guard watchesDesktop != oldValue else { return }
+            desktopPoll?.cancel()
+            if watchesDesktop { requestDesktop() }
+        }
+    }
+    private var desktopPoll: DispatchWorkItem?
+    private var desktopPending = false
+
+    private func requestDesktop() {
+        guard attached, watchesDesktop, !desktopPending else { return }
+        desktopPending = true
+        sendJSON(["type": "desktopSync"])
+    }
+
+    private func scheduleDesktopPoll(delay: TimeInterval) {
+        desktopPending = false
+        guard attached, watchesDesktop else { return }
+        desktopPoll?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.requestDesktop() }
+        desktopPoll = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
     var isAttached: Bool { attached }
 
     private var urlSession: URLSession!
@@ -158,14 +186,14 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     /// Karta se zavírá: ukončit shell na Macu a spojení. Vrací false, když shell ukončit nešlo
     /// (bez spojení), pak ho má ukončit jiné připojení přes `killRemoteSessions`.
     @discardableResult
-    func close() -> Bool {
+    func close(killRemote: Bool = true) -> Bool {
         guard !closed else { return true }
         closed = true
         active = false
         pathMonitor.cancel()
         failUploads(.connectionLost)
         let delivered = attached
-        if attached, let socket {
+        if killRemote, !isDesktop, attached, let socket {
             let data = (try? JSONSerialization.data(withJSONObject: ["type": "kill"])) ?? Data()
             let text = String(decoding: data, as: UTF8.self)
             retryItem?.cancel()
@@ -176,10 +204,14 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
             self.socket = nil
             attached = false
             socket.send(.string(text)) { _ in
-                DispatchQueue.main.async { socket.cancel(with: .goingAway, reason: nil) }
+                DispatchQueue.main.async {
+                    socket.cancel(with: .goingAway, reason: nil)
+                    self.urlSession.invalidateAndCancel()
+                }
             }
         } else {
             teardown()
+            urlSession.invalidateAndCancel()
         }
         state = .idle
         return delivered
@@ -196,7 +228,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     func send(_ bytes: ArraySlice<UInt8>) {
         let data = Data(bytes)
         guard let socket, attached else {
-            if pendingInput.count + data.count <= 16 * 1024 { pendingInput.append(data) }
+            if !isDesktop && pendingInput.count + data.count <= 16 * 1024 { pendingInput.append(data) }
             return
         }
         socket.send(.data(data)) { [weak self] error in
@@ -283,6 +315,8 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func teardown() {
+        desktopPoll?.cancel()
+        desktopPending = false
         retryItem?.cancel()
         retryItem = nil
         attemptTimeout?.cancel()
@@ -467,7 +501,17 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
             offset = base
             attached = true
             state = .connected(host: socketHost)
+            desktopPending = false
+            requestDesktop()
             flushPendingInput()
+        case "desktopSnapshot":
+            if watchesDesktop, let list = json["sessions"] as? [[String: String]] {
+                onDesktopSnapshot?(list, json["screen"] as? String)
+            }
+            scheduleDesktopPoll(delay: isDesktop ? 0.6 : 2)
+        case "desktopError":
+            if watchesDesktop { onDesktopError?(json["reason"] as? String ?? "Relace Macu nejsou dostupné.") }
+            if json["operation"] as? String == "sync" { scheduleDesktopPoll(delay: 5) }
         case "exit":
             attached = false
             if restartRequested {
@@ -516,7 +560,7 @@ final class Connection: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func sendAttach() {
-        sendJSON(["type": "attach", "token": config.token, "session": sessionID,
+        sendJSON(["type": isDesktop ? "desktopAttach" : "attach", "token": config.token, "session": sessionID,
                   "offset": NSNumber(value: offset), "cols": cols, "rows": rows])
     }
 

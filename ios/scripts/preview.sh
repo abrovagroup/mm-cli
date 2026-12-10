@@ -19,7 +19,7 @@ TOKEN=$(openssl rand -hex 32)
 openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" -out "$WORK/identity.p12" -passout "pass:$PASS"
 printf '{"port":7722,"token":"%s","p12Password":"%s"}\n' "$TOKEN" "$PASS" > "$WORK/config.json"
 PIN=$(openssl x509 -in "$WORK/cert.pem" -outform der | shasum -a 256 | cut -d' ' -f1)
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos15.0" mac/main.swift -o "$WORK/server"
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos15.0" mac/main.swift mac/Desktop.swift -o "$WORK/server"
 MMCLI_HOME="$WORK" "$WORK/server" > "$OUT/server.log" 2>&1 &
 SERVER=$!
 
