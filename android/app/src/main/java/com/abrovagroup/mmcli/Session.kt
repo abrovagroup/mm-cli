@@ -90,6 +90,12 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
         private set
     private var lastDesktopScreen: String? = null
     private var desktopAgent by mutableStateOf<String?>(null)
+    /** Claude v panelu iTerm2 pracuje (točící se značka v názvu panelu). */
+    var desktopWorking by mutableStateOf(false)
+        private set
+    /** Claude v panelu iTerm2 čeká na volbu (podle obrazovky). */
+    var desktopWaiting by mutableStateOf(false)
+        private set
 
     private var commandStart = 0L
     private var shellReady = false
@@ -111,7 +117,7 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
             val busy = runningCommand != null || claudeState != null
             if (busy) terminalTitle?.takeIf { it.isNotBlank() }?.let { return it }
             runningCommand?.let { return commandName(it) }
-            if (isDesktop) desktopName?.takeIf { it.isNotBlank() }?.let { return it }
+            if (isDesktop) desktopName?.let(::cleanTitle)?.takeIf { it.isNotBlank() }?.let { return it }
             cwd?.let { return folderName(it) }
             return record.lastTitle ?: "Terminál"
         }
@@ -133,11 +139,17 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
 
     val indicator: Indicator
         get() {
-            if (isDesktop && !isVisible) return Indicator.IDLE
+            if (isDesktop && !isVisible) return if (desktopWorking) Indicator.CLAUDE_WORKING else Indicator.IDLE
             when (state) {
                 is Connection.State.Connected -> Unit
                 is Connection.State.Connecting, Connection.State.Idle -> return Indicator.CONNECTING
                 else -> return Indicator.OFFLINE
+            }
+            if (isDesktop) return when {
+                desktopWaiting -> Indicator.CLAUDE_WAITING
+                desktopWorking -> Indicator.CLAUDE_WORKING
+                desktopAgent != null -> Indicator.CLAUDE_IDLE
+                else -> Indicator.IDLE
             }
             return when (claudeState) {
                 "working" -> Indicator.CLAUDE_WORKING
@@ -213,9 +225,14 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
     }
 
     fun updateDesktopName(name: String) {
-        if (desktopName == name) return
-        desktopName = name
-        record.lastTitle = name
+        if (desktopName != name) {
+            desktopName = name
+            record.lastTitle = name
+        }
+        // Claude Code dává před název panelu ✳ (hotovo) nebo točící se značku (pracuje).
+        val mark = name.trimStart().firstOrNull()
+        desktopWorking = mark != null && (mark in WORKING_MARKS || mark in '\u2800'..'\u28FF')
+        if (mark == '✳' || desktopWorking) desktopAgent = desktopAgent ?: "Claude Code"
     }
 
     /** Text obrazovky panelu iTerm2: místo terminálu se zobrazí celý znovu. */
@@ -223,6 +240,7 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
         if (screen == lastDesktopScreen) return
         lastDesktopScreen = screen
         desktopAgent = AgentScreen.identify(desktopName, screen)
+        desktopWaiting = desktopAgent != null && AgentScreen.isAskingChoice(screen)
         // Prázdné buňky vpravo na širokém Macu pryč, ať se řádky zalomí podle telefonu.
         val text = screen.split('\n').joinToString("\r\n") { line ->
             line.filter { !it.isISOControl() }.trimEnd()
@@ -430,6 +448,8 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
     override fun logStackTrace(tag: String?, e: Exception?) { Log.e(tag ?: "MMCLI", "", e) }
 
     companion object {
+        private const val WORKING_MARKS = "◐◑◒◓◴◵◶◷✢✶✻✽·"
+
         fun commandName(command: String): String {
             val words = command.split(' ').filter { it.isNotEmpty() }
             val skip = setOf("sudo", "exec", "time", "nohup", "env")

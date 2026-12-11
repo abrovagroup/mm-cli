@@ -37,6 +37,13 @@ object AgentScreen {
         return null
     }
 
+    /** Na konci obrazovky je otázka s volbami (Claude čeká na potvrzení). */
+    fun isAskingChoice(screen: String): Boolean {
+        val tail = screen.trimEnd().split('\n').takeLast(14).map { it.trim() }
+        val choices = tail.count { Regex("^(❯\\s*)?\\d\\.\\s").containsMatchIn(it) }
+        return choices >= 2 && tail.any { it.contains("Do you want") || it.contains("Esc to cancel") || it.startsWith("❯") }
+    }
+
     private fun isRule(line: String): Boolean {
         val text = line.trim()
         return text.length >= 4 && text.all { it in "─━╌╍═" }

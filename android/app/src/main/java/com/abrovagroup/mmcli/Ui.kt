@@ -560,7 +560,7 @@ data class SessionItem(val title: String, val tone: Tone, val indicator: Indicat
 
 fun MMSession.item(): SessionItem {
     val symbol = when {
-        isClaude -> "✳"
+        isClaude || readingAgent == "Claude Code" -> "✳"
         readingAgent == "Codex" -> "</>"
         isDesktop -> "⌘"
         displayTitle == "~" -> "⌂"
