@@ -3,8 +3,8 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// Celá aplikace ve vzhledu Mailu: atmosféra tónu relace, terminál na skle, velký titulek vpravo
-/// nahoře (levý horní roh zůstává prázdný kvůli rozbitému displeji), dole lišta s relací.
+/// Celá aplikace ve vzhledu Mailu: atmosféra tónu relace, terminál na skle, dole lišta s relací.
+/// Nahoře nic není (levý horní roh je rozbitý), jen při výpadku spojení kapsle se stavem.
 /// Relace se přepínají tahem po spodní liště nebo od okraje, přehled je v listu zespodu.
 final class MainViewController: UIViewController, TerminalSessionHost, KeyBarActions, SessionBarDelegate,
     UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
@@ -14,7 +14,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
     private var selected = 0
 
     private let atmosphere = AtmosphereView()
-    private let header = SessionHeaderView()
+    private let status = ConnectionStatusView()
     private let pane = PaneView()
     private let container = UIView()
     private let reader = AgentReaderView()
@@ -32,8 +32,10 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
     private var paneLeading: NSLayoutConstraint!
     private var paneTrailing: NSLayoutConstraint!
     private var paneTopZone: NSLayoutConstraint!
-    private var paneTopHeader: NSLayoutConstraint!
-    private var headerLeading: NSLayoutConstraint!
+    private var statusLeading: NSLayoutConstraint!
+    /// Stav spojení vedle rozbitého rohu, nebo (bez rohu, na šířku) nahoře na skle.
+    private var statusInBand: [NSLayoutConstraint] = []
+    private var statusOnPane: [NSLayoutConstraint] = []
     private var barLeading: NSLayoutConstraint!
     private var barTrailing: NSLayoutConstraint!
     private var zone: CGRect = .zero
@@ -92,7 +94,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         bottomStack.addArrangedSubview(quick)
         bottomStack.addArrangedSubview(bar)
         quick.isHidden = true
-        for subview in [atmosphere, pane, header, bottomStack, scrollButton, toast] as [UIView] { view.addSubview(subview) }
+        for subview in [atmosphere, pane, bottomStack, scrollButton, status, toast] as [UIView] { view.addSubview(subview) }
 
         // Tah od okraje displeje: předchozí / další relace, obrazovka jede s prstem.
         for edge: UIRectEdge in [.left, .right] {
@@ -114,8 +116,17 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         paneLeading = pane.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8)
         paneTrailing = view.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: 8)
         paneTopZone = pane.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: 0)
-        paneTopHeader = pane.topAnchor.constraint(greaterThanOrEqualTo: header.bottomAnchor, constant: 10)
-        headerLeading = header.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16)
+        statusLeading = status.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16)
+        statusInBand = [
+            status.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
+            status.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            statusLeading,
+        ]
+        statusOnPane = [
+            status.topAnchor.constraint(equalTo: pane.topAnchor, constant: 12),
+            status.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
+            status.widthAnchor.constraint(lessThanOrEqualTo: pane.widthAnchor, constant: -40),
+        ]
         barLeading = bottomStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12)
         barTrailing = view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor, constant: 12)
 
@@ -125,11 +136,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
             atmosphere.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             atmosphere.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            header.topAnchor.constraint(equalTo: safe.topAnchor, constant: 2),
-            header.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
-            headerLeading,
-
-            paneLeading, paneTrailing, paneTopZone, paneTopHeader, paneTopSafe,
+            paneLeading, paneTrailing, paneTopZone, paneTopSafe,
             pane.bottomAnchor.constraint(lessThanOrEqualTo: keyboardTop, constant: -6),
             pane.bottomAnchor.constraint(lessThanOrEqualTo: bottomStack.topAnchor, constant: -10),
             paneStretch,
@@ -151,12 +158,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
             scrollButton.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -12),
         ])
 
-        header.onTap = { [weak self] in self?.presentOverview() }
-        header.onReconnect = { [weak self] in self?.current?.connection.reconnectNow() }
-        header.menuProvider = { [weak self] in self?.sessionMenu(for: self?.current) }
-        header.actionsButton.button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
-            MainActor.assumeIsolated { completion(self?.actionsMenuElements() ?? []) }
-        }])
+        status.onReconnect = { [weak self] in self?.current?.connection.reconnectNow() }
         scrollButton.button.addAction(UIAction { [weak self] _ in
             Haptics.tap()
             if self?.current?.readsScreen == true { self?.reader.goToEnd() }
@@ -209,23 +211,23 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         updateZoneLayout()
     }
 
-    /// Rozbitý roh: záhlaví vedle něj, sklo s terminálem pod ním (na šířku vedle něj), lišta mimo něj.
+    /// Rozbitý roh: sklo s terminálem pod ním (na šířku vedle něj), lišta mimo něj,
+    /// stav spojení (jen bez spojení) v pruhu vedle rohu.
     private func updateZoneLayout() {
         let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
         let newZone = DeadZone.rect(in: view.bounds.size, orientation: orientation)
         let safe = view.safeAreaInsets
         let landscape = orientation.isLandscape
-        let compactHeight = traitCollection.verticalSizeClass == .compact
-        let showsHeader = !landscape && !compactHeight
         var leading = safe.left + 8
         var trailing = safe.right + 8
         var top: CGFloat = 0
         var barLeft = safe.left + 12
-        var headerLeft = safe.left + 16
+        var statusBand = false
         if newZone != .zero {
             if newZone.minY <= 0 && newZone.minX <= 0 && !landscape {
                 top = newZone.maxY + 8
-                headerLeft = newZone.maxX + 12
+                statusBand = true
+                if statusLeading.constant != newZone.maxX + 12 { statusLeading.constant = newZone.maxX + 12 }
             } else if newZone.minY <= 0 {
                 // Vpravo nahoře (na šířku): terminál vedle rohu.
                 trailing = max(trailing, view.bounds.width - newZone.minX + 8)
@@ -239,11 +241,12 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         if paneLeading.constant != leading { paneLeading.constant = leading }
         if paneTrailing.constant != trailing { paneTrailing.constant = trailing }
         if paneTopZone.constant != top { paneTopZone.constant = top }
-        if headerLeading.constant != headerLeft { headerLeading.constant = headerLeft }
         if barLeading.constant != barLeft { barLeading.constant = barLeft }
         if barTrailing.constant != barRight { barTrailing.constant = barRight }
-        header.isHidden = !showsHeader || config == nil
-        paneTopHeader.isActive = showsHeader
+        if statusInBand.first?.isActive != statusBand {
+            NSLayoutConstraint.deactivate(statusBand ? statusOnPane : statusInBand)
+            NSLayoutConstraint.activate(statusBand ? statusInBand : statusOnPane)
+        }
         zone = newZone
     }
 
@@ -369,7 +372,6 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
     }
 
     private func showMissingConfig() {
-        header.isHidden = true
         bottomStack.isHidden = true
         let message = UILabel()
         message.translatesAutoresizingMaskIntoConstraints = false
@@ -711,41 +713,41 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         updateReader(session)
         bar.configure(item(for: session), index: selected, count: sessions.count,
                       hasReadingMode: session.hasReadingMode, reading: session.readsScreen)
-        refreshHeader(session)
+        refreshStatus(session)
         refreshQuickActions(session)
         if presentedViewController != nil { refreshOverview() }
     }
 
-    private func refreshHeader(_ session: TerminalSession) {
-        let state = session.connection.state
-        switch state {
-        case .connected(let host):
+    /// Stav spojení nahoře jen tehdy, když vybraná relace není připojená, a to až po chvíli
+    /// (krátké přepojení po návratu z pozadí se nehlásí).
+    private func refreshStatus(_ session: TerminalSession) {
+        switch session.connection.state {
+        case .connected:
             offlineItem?.cancel()
             offlineItem = nil
             showOffline = false
-            header.set(title: session.displayTitle, status: TerminalSession.route(for: host),
-                       color: Theme.online, actionable: false)
+            status.setVisible(false)
+            return
         case .waiting(let reason), .paused(let reason):
-            if showOffline {
-                header.set(title: session.displayTitle, status: reason, color: Theme.offline, actionable: true)
-            } else {
-                header.set(title: session.displayTitle, status: "Připojuji…", color: Theme.pending, actionable: false)
-                // Krátké přepojení (návrat z pozadí) nehlásit jako chybu.
-                guard offlineItem == nil else { return }
-                let item = DispatchWorkItem { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        self.offlineItem = nil
-                        self.showOffline = true
-                        if let current = self.current { self.refreshHeader(current) }
-                    }
-                }
-                offlineItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
-            }
+            status.set(text: reason, color: Theme.offline, actionable: true)
         case .idle, .connecting:
-            header.set(title: session.displayTitle, status: "Připojuji…", color: Theme.pending, actionable: false)
+            status.set(text: "Připojuji k \(session.connection.config.name)…", color: Theme.pending, actionable: false)
         }
+        if showOffline {
+            status.setVisible(true)
+            return
+        }
+        guard offlineItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.offlineItem = nil
+                self.showOffline = true
+                if let current = self.current { self.refreshStatus(current) }
+            }
+        }
+        offlineItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
     }
 
     /// Kapsle nad lištou podle toho, co Claude dělá.
@@ -1141,7 +1143,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
 
     // MARK: Nabídky
 
-    /// Nabídka relace (podržení spodní lišty nebo titulku).
+    /// Nabídka relace (podržení spodní lišty).
     private func sessionMenu(for session: TerminalSession?) -> UIMenu? {
         guard let session else { return nil }
         let rename = UIAction(title: "Přejmenovat", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.rename(session) }
@@ -1178,7 +1180,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         ])
     }
 
-    /// Akce (✳ vpravo nahoře, podržení Napsat, ✳ na liště kláves): zpráva, fotka, příkazy a Claude.
+    /// Akce (podržení Napsat, ✳ na liště kláves): zpráva, fotka, příkazy a Claude.
     private func actionsMenuElements() -> [UIMenuElement] {
         guard let session = current else { return [] }
         let compose = UIAction(title: "Napsat zprávu", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in
@@ -1329,14 +1331,14 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         guard config != nil, presentedViewController == nil else { return }
         if current?.terminalView.isFirstResponder == true { _ = current?.terminalView.resignFirstResponder() }
         refreshOverview()
-        let host = UIHostingController(rootView: SessionsView(model: overview))
+        let host = ProtectedHostingController(rootView: SessionsView(model: overview))
         host.view.backgroundColor = .clear
         presentSheet(host, medium: true)
     }
 
     private func presentGestures() {
         guard presentedViewController == nil else { return }
-        let host = UIHostingController(rootView: GesturesView(onDone: { [weak self] in self?.dismiss(animated: true) }))
+        let host = ProtectedHostingController(rootView: GesturesView(onDone: { [weak self] in self?.dismiss(animated: true) }))
         host.view.backgroundColor = .clear
         presentSheet(host, medium: true)
     }
@@ -1379,7 +1381,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
             guard let session = self.current else { return }
             if run { session.run(command) } else { session.type(command) }
         }, onDone: { [weak self] in self?.dismiss(animated: true) })
-        let host = UIHostingController(rootView: view)
+        let host = ProtectedHostingController(rootView: view)
         host.view.backgroundColor = .clear
         presentSheet(host, medium: true)
     }
@@ -1404,7 +1406,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
                                     self?.dismiss(animated: true) { self?.presentGestures() }
                                 },
                                 onDone: { [weak self] in self?.dismiss(animated: true) })
-        let host = UIHostingController(rootView: view)
+        let host = ProtectedHostingController(rootView: view)
         host.view.backgroundColor = .clear
         presentSheet(host, medium: false)
     }
@@ -1426,6 +1428,7 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         configuration.selectionLimit = 4
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        if let sheet = picker.sheetPresentationController { DeadZone.applyDetents(to: sheet, in: view, medium: true) }
         present(picker, animated: true)
     }
 

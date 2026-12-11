@@ -161,6 +161,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
         refresh()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        DeadZone.avoid(in: self)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         textView.becomeFirstResponder()
@@ -260,6 +265,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
         configuration.selectionLimit = 4
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        if let sheet = picker.sheetPresentationController { DeadZone.applyDetents(to: sheet, in: view, medium: true) }
         present(picker, animated: true)
     }
 

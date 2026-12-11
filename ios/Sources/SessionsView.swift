@@ -377,7 +377,7 @@ struct GesturesView: View {
             Item(symbol: "rectangle.lefthalf.inset.filled.arrow.left", title: "Tah od okraje displeje",
                  detail: "Od pravého okraje další relace, od levého předchozí."),
             Item(symbol: "arrow.up", title: "Tah nahoru po spodní liště", detail: "Přehled všech relací."),
-            Item(symbol: "hand.tap", title: "Podržení spodní lišty nebo titulku", detail: "Přejmenovat, barva, restartovat, zavřít."),
+            Item(symbol: "hand.tap", title: "Podržení spodní lišty", detail: "Přejmenovat, barva, restartovat, zavřít."),
             Item(symbol: "arrow.left", title: "V přehledu tah doleva", detail: "Zavřít relaci."),
             Item(symbol: "arrow.right", title: "V přehledu tah doprava", detail: "Přejmenovat relaci."),
         ]),

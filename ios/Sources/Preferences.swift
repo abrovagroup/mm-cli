@@ -3,7 +3,7 @@ import Foundation
 import SwiftTerm
 
 /// Vlastní příkaz z panelu Příkazy.
-struct Snippet: Codable, Identifiable, Equatable {
+struct Snippet: Codable, Identifiable, Hashable {
     var id = UUID()
     var title: String
     var command: String

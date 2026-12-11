@@ -516,86 +516,80 @@ final class QuickActionsView: UIView {
     }
 }
 
-// MARK: - Záhlaví vpravo nahoře
+// MARK: - Stav spojení
 
-/// Záhlaví jako v Mailu (malý řádek nad velkým titulkem), ale zarovnané doprava, aby levý horní
-/// roh zůstal prázdný. Klepnutí otevře přehled relací, podržení nabídku relace.
-/// Bez spojení je v malém řádku červená tečka a „Zkusit znovu“.
-final class SessionHeaderView: UIView, UIContextMenuInteractionDelegate {
-    var onTap: (() -> Void)?
+/// Skleněná kapsle se stavem spojení, jen když vybraná relace není připojená (jinak nic, aby
+/// nahoře nebylo nic navíc). Bez spojení „Zkusit znovu“, klepnutí připojí hned.
+final class ConnectionStatusView: UIView {
     var onReconnect: (() -> Void)?
-    var menuProvider: (() -> UIMenu?)?
-    /// Akce vpravo (Claude, příkazy, nastavení).
-    let actionsButton = GlassCircleButton(symbol: "asterisk", label: "Akce a Claude", size: 44)
 
+    private let panel = Glass.panel(cornerRadius: 17, interactive: true)
     private let dot = UIView()
-    private let statusLabel = UILabel()
-    private let titleLabel = UILabel()
+    private let label = UILabel()
+    private var shown = false
     private var actionable = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
+        alpha = 0
+        isHidden = true
+        addSubview(panel)
         dot.translatesAutoresizingMaskIntoConstraints = false
         dot.layer.cornerRadius = 3.5
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        statusLabel.textAlignment = .right
-        statusLabel.lineBreakMode = .byTruncatingHead
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = Theme.titleFont(size: 26)
-        titleLabel.textAlignment = .right
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.66
-        actionsButton.button.showsMenuAsPrimaryAction = true
-        for view in [dot, statusLabel, titleLabel, actionsButton] as [UIView] { addSubview(view) }
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        label.lineBreakMode = .byTruncatingHead
+        panel.contentView.addSubview(dot)
+        panel.contentView.addSubview(label)
         NSLayoutConstraint.activate([
-            actionsButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            actionsButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            statusLabel.topAnchor.constraint(equalTo: topAnchor),
-            statusLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: dot.trailingAnchor, constant: 6),
-            dot.centerYAnchor.constraint(equalTo: statusLabel.centerYAnchor),
+            panel.topAnchor.constraint(equalTo: topAnchor),
+            panel.bottomAnchor.constraint(equalTo: bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heightAnchor.constraint(equalToConstant: 34),
+            dot.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 14),
+            dot.centerYAnchor.constraint(equalTo: panel.contentView.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 7),
             dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
-            titleLabel.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 0),
-            titleLabel.trailingAnchor.constraint(equalTo: actionsButton.leadingAnchor, constant: -10),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -14),
+            label.centerYAnchor.constraint(equalTo: panel.contentView.centerYAnchor),
         ])
-        dot.trailingAnchor.constraint(equalTo: statusLabel.leadingAnchor, constant: -6).isActive = true
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
-        addInteraction(UIContextMenuInteraction(delegate: self))
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) se nepoužívá") }
 
-    func set(title: String, status: String, color: UIColor?, actionable: Bool) {
-        let theme = Theme.current
+    func set(text: String, color: UIColor, actionable: Bool) {
         self.actionable = actionable
-        titleLabel.text = title
-        titleLabel.textColor = theme.foreground
-        actionsButton.tint = theme.accent
-        statusLabel.text = actionable ? "\(status) · Zkusit znovu" : status
-        statusLabel.textColor = actionable ? theme.foreground : theme.secondaryText
+        label.text = actionable ? "\(text) · Zkusit znovu" : text
+        label.textColor = Theme.current.foreground
         dot.backgroundColor = color
-        dot.isHidden = color == nil
-        accessibilityLabel = "\(title), \(statusLabel.text ?? "")"
-        accessibilityHint = actionable ? "Klepnutím znovu připojit" : "Přehled relací"
+        accessibilityLabel = label.text
+        accessibilityHint = actionable ? "Klepnutím znovu připojit" : nil
     }
 
-    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+    func setVisible(_ visible: Bool) {
+        guard visible != shown else { return }
+        shown = visible
+        if visible {
+            isHidden = false
+            transform = Motion.reduced ? .identity : CGAffineTransform(translationX: 0, y: -10).scaledBy(x: 0.96, y: 0.96)
+        }
+        Motion.spring(0.4, damping: 0.85, {
+            self.alpha = visible ? 1 : 0
+            self.transform = visible || Motion.reduced ? .identity : CGAffineTransform(translationX: 0, y: -10)
+        }, completion: { _ in
+            if !self.shown { self.isHidden = true }
+        })
+    }
+
+    @objc private func tapped() {
+        guard actionable else { return }
         Haptics.tap()
-        let point = gesture.location(in: self)
-        if actionable && point.y < statusLabel.frame.maxY + 6 { onReconnect?() } else { onTap?() }
-    }
-
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.menuProvider?() }
+        onReconnect?()
     }
 }

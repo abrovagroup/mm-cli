@@ -79,7 +79,7 @@ struct SettingsView: View {
                 } header: {
                     sectionHeader("Rozbitý displej")
                 } footer: {
-                    Text("Do rohu se nic nevykreslí: titulek je vpravo, terminál začíná pod ním a okna zespodu nesahají výš.")
+                    Text("Do rohu se nic nevykreslí: terminál začíná pod ním a okna zespodu nesahají výš.")
                 }
 
                 Section {
@@ -319,7 +319,8 @@ struct SnippetsView: View {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .confirmationAction) { Button("Hotovo", action: onDone) }
             }
-            .sheet(item: $editing) { snippet in
+            // Úprava se otevře uvnitř stejného okna (vnořený list by sahal do rozbitého rohu).
+            .navigationDestination(item: $editing) { snippet in
                 SnippetEditor(snippet: snippet) { saved in
                     if let index = prefs.snippets.firstIndex(where: { $0.id == saved.id }) {
                         prefs.snippets[index] = saved
@@ -369,36 +370,33 @@ private struct SnippetEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Název (nepovinné)", text: $snippet.title)
-                    TextField("Příkaz", text: $snippet.command, axis: .vertical)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .lineLimit(1...5)
-                } footer: {
-                    Text("Například: cd ~/Desktop/Appky && claude")
-                }
-                Section {
-                    Toggle("Hned spustit (Enter)", isOn: $snippet.run)
-                } footer: {
-                    Text("Vypnuté: příkaz se jen napíše a můžeš ho před spuštěním upravit.")
-                }
+        Form {
+            Section {
+                TextField("Název (nepovinné)", text: $snippet.title)
+                TextField("Příkaz", text: $snippet.command, axis: .vertical)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .lineLimit(1...5)
+            } footer: {
+                Text("Například: cd ~/Desktop/Appky && claude")
             }
-            .navigationTitle(snippet.command.isEmpty ? "Nový příkaz" : "Upravit příkaz")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Zrušit") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Uložit") {
-                        onSave(snippet)
-                        dismiss()
-                    }
-                    .disabled(snippet.command.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+            Section {
+                Toggle("Hned spustit (Enter)", isOn: $snippet.run)
+            } footer: {
+                Text("Vypnuté: příkaz se jen napíše a můžeš ho před spuštěním upravit.")
             }
         }
-        .presentationDetents([.medium, .large])
+        .scrollContentBackground(.hidden)
+        .navigationTitle(snippet.command.isEmpty ? "Nový příkaz" : "Upravit příkaz")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Uložit") {
+                    onSave(snippet)
+                    dismiss()
+                }
+                .disabled(snippet.command.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
     }
 }

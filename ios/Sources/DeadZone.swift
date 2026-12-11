@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 /// Rozbitý roh displeje: místo vlevo nahoře (u telefonu drženého na výšku), kde nesmí nic být.
@@ -44,6 +45,24 @@ enum DeadZone {
         guard zone.minY <= 0, zone.height > 0 else { return nil }
         let bottomInset = view.window?.safeAreaInsets.bottom ?? 0
         return bounds.height - bottomInset - zone.maxY - 10
+    }
+
+    /// Odsadí obsah okna (listu) pod rozbitý roh, když okno do rohu zasahuje. iOS totiž list
+    /// s klávesnicí sám zvětší na celou výšku, i když jeho detent je nižší.
+    static func avoid(in controller: UIViewController) {
+        let view = controller.view!
+        guard let window = view.window, let scene = window.windowScene else { return }
+        let zone = rect(in: window.bounds.size, orientation: scene.interfaceOrientation)
+        let frame = view.convert(view.bounds, to: window)
+        var extra: CGFloat = 0
+        if zone.height > 0, zone.minY <= 0, zone.maxY > frame.minY,
+           zone.maxX > frame.minX, zone.minX < frame.maxX {
+            let base = view.safeAreaInsets.top - controller.additionalSafeAreaInsets.top
+            extra = max(0, (zone.maxY - frame.minY + 6 - base).rounded())
+        }
+        if controller.additionalSafeAreaInsets.top != extra {
+            controller.additionalSafeAreaInsets.top = extra
+        }
     }
 
     /// Detenty listu tak, aby list zůstal pod rozbitým rohem.
@@ -230,5 +249,13 @@ final class DeadZoneEditorViewController: UIViewController {
         prefs.deadZoneEnabled = true
         Haptics.success()
         dismiss(animated: true) { [onDone] in onDone?() }
+    }
+}
+
+/// Okno se SwiftUI obsahem, které nikdy nezobrazí obsah v rozbitém rohu.
+final class ProtectedHostingController<Content: View>: UIHostingController<Content> {
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        DeadZone.avoid(in: self)
     }
 }
