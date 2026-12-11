@@ -94,7 +94,7 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
         } else {
             sessions.forEach { it.connection.reconnectNow() }
         }
-        toast = ToastData("Propojeno s Macem", new.name, Status.online)
+        if (changedMac) toast = ToastData("Propojeno s Macem", new.name, Status.online)
     }
 
     fun setActive(active: Boolean) {

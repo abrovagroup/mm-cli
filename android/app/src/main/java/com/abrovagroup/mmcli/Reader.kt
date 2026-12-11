@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -114,7 +113,7 @@ object AgentScreen {
  * Drží se konce, dokud uživatel neodroluje nahoru.
  */
 @Composable
-fun ReaderView(session: MMSession, palette: Palette, agent: String, fontSize: Float, topClearance: Dp) {
+fun ReaderView(session: MMSession, palette: Palette, agent: String, fontSize: Float) {
     val revision = session.revision
     val blocks = remember(revision) { AgentScreen.blocks(session.readingText()) }
     val expanded = remember(session) { mutableStateListOf<Int>() }
@@ -127,7 +126,7 @@ fun ReaderView(session: MMSession, palette: Palette, agent: String, fontSize: Fl
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp + topClearance, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 24.dp),
     ) {
         itemsIndexed(blocks) { index, block ->
             when (block.style) {

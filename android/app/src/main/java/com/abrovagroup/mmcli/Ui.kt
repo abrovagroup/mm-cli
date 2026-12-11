@@ -164,45 +164,6 @@ fun deadZone(store: Store, width: Float, height: Float, rotation: Int): Rect? {
     }
 }
 
-/** Zaoblený obdélník s výřezem vlevo nahoře (tvar L), výřez obchází rozbitý roh. */
-class NotchShape(private val notch: Size, private val radius: Dp, private val inner: Dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val r = with(density) { radius.toPx() }
-        val ri = with(density) { inner.toPx() }
-        val nw = with(density) { notch.width.dp.toPx() }
-        val nh = with(density) { notch.height.dp.toPx() }
-        if (nw <= 0f || nh <= 0f || nw > size.width - 2 * r || nh > size.height - 2 * r) {
-            return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
-        }
-        return Outline.Generic(lShape(size, nw, nh, r, ri))
-    }
-
-    companion object {
-        fun lShape(size: Size, nw: Float, nh: Float, r: Float, ri: Float): Path {
-            val rTop = minOf(r, nh / 2)
-            val rLeft = minOf(r, nw / 2)
-            val rIn = minOf(ri, nh / 2, nw / 2)
-            return Path().apply {
-                moveTo(nw + rTop, 0f)
-                lineTo(size.width - r, 0f)
-                arcTo(Rect(size.width - 2 * r, 0f, size.width, 2 * r), -90f, 90f, false)
-                lineTo(size.width, size.height - r)
-                arcTo(Rect(size.width - 2 * r, size.height - 2 * r, size.width, size.height), 0f, 90f, false)
-                lineTo(r, size.height)
-                arcTo(Rect(0f, size.height - 2 * r, 2 * r, size.height), 90f, 90f, false)
-                lineTo(0f, nh + rLeft)
-                arcTo(Rect(0f, nh, 2 * rLeft, nh + 2 * rLeft), 180f, 90f, false)
-                lineTo(nw - rIn, nh)
-                // Vnitřní (vydutý) roh výřezu.
-                arcTo(Rect(nw - 2 * rIn, nh - 2 * rIn, nw, nh), 90f, -90f, false)
-                lineTo(nw, rTop)
-                arcTo(Rect(nw, 0f, nw + 2 * rTop, 2 * rTop), 180f, 90f, false)
-                close()
-            }
-        }
-    }
-}
-
 // MARK: - Hlavní obrazovka
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -255,43 +216,34 @@ fun MainScreen(state: AppState) {
         val showQuick = quickActions.isNotEmpty() && !imeVisible
 
         // Sklo: nahoře pod stavovým řádkem, dole nad lištou (nebo nad lištou kláves a klávesnicí).
-        var paneLeft = 8.dp
-        var paneRight = 8.dp
+        // Terminál jde normálně i pod rozbitý roh (co tam není vidět, se odroluje), v rohu jen
+        // nesmí být žádné ovládání.
         var barLeft = 12.dp
         val paneTop = statusTop + 4.dp
         val paneBottom = if (imeVisible) imeBottom + KEY_BAR_HEIGHT + 4.dp
         else navBottom + 6.dp + BAR_HEIGHT + 10.dp + if (showQuick) 50.dp else 0.dp
-        var notch = Size.Zero
-        if (zone != null) {
-            when {
-                zone.top <= 0f && zone.left <= 0f && rotation == Surface.ROTATION_0 ->
-                    notch = Size(zone.right + 8f - paneLeft.value, zone.bottom + 8f - paneTop.value)
-                zone.top <= 0f -> paneRight = (widthDp - zone.left + 8f).dp
-                zone.left <= 0f -> { paneLeft = (zone.right + 8f).dp; barLeft = (zone.right + 12f).dp }
-            }
-        }
-        val contentNotch = if (notch == Size.Zero) Size.Zero else Size(notch.width - 8f + 6f, notch.height - 10f + 6f)
+        val cornerTopLeft = zone != null && zone.top <= 0f && zone.left <= 0f && rotation == Surface.ROTATION_0
+        if (zone != null && zone.left <= 0f && zone.bottom >= heightDp) barLeft = (zone.right + 12f).dp
 
         // Sklo s terminálem.
         Box(
             Modifier
-                .padding(start = paneLeft, end = paneRight, top = paneTop, bottom = paneBottom)
+                .padding(start = 8.dp, end = 8.dp, top = paneTop, bottom = paneBottom)
                 .fillMaxSize()
                 .drawBehind {
-                    val shape = NotchShape(notch, 26.dp, 18.dp).createOutline(size, layoutDirection, this)
-                    val path = (shape as? Outline.Generic)?.path ?: Path().apply { addRoundRect((shape as Outline.Rounded).roundRect) }
-                    drawPath(path, palette.paneTint)
-                    drawPath(path, Brush.linearGradient(
+                    val radius = CornerRadius(26.dp.toPx())
+                    drawRoundRect(palette.paneTint, cornerRadius = radius)
+                    drawRoundRect(Brush.linearGradient(
                         0f to palette.rimHigh, 0.3f to Color.Transparent, 0.72f to Color.Transparent, 1f to palette.rimLow,
                         start = Offset(size.width * 0.1f, 0f), end = Offset(size.width * 0.9f, size.height),
-                    ), style = Stroke(1.dp.toPx()))
+                    ), cornerRadius = radius, style = Stroke(1.dp.toPx()))
                 },
         ) {
             Box(
                 Modifier
                     .padding(start = 8.dp, top = 10.dp, end = 6.dp, bottom = 6.dp)
                     .fillMaxSize()
-                    .graphicsLayer { shape = NotchShape(contentNotch, 18.dp, 12.dp); clip = true },
+                    .clip(RoundedCornerShape(18.dp)),
             ) {
                 HorizontalPager(
                     state = pager,
@@ -304,7 +256,7 @@ fun MainScreen(state: AppState) {
                     val session = sessions.getOrNull(page) ?: return@HorizontalPager
                     val pagePalette = Palette(session.tone, dark)
                     if (session.readsScreen) {
-                        ReaderView(session, pagePalette, session.readingAgent ?: "Výstup", store.fontSize, contentNotch.height.dp)
+                        ReaderView(session, pagePalette, session.readingAgent ?: "Výstup", store.fontSize)
                     } else {
                         TerminalPage(state, session, pagePalette)
                     }
@@ -315,8 +267,8 @@ fun MainScreen(state: AppState) {
         // Stav spojení: jen když vybraná relace není připojená (vedle rohu, nebo nahoře na skle).
         ConnectionStatus(current, palette, Modifier
             .align(Alignment.TopEnd)
-            .padding(top = if (notch != Size.Zero) statusTop + 8.dp else paneTop + 12.dp, end = paneRight + 10.dp)
-            .widthIn(max = if (zone != null && notch != Size.Zero) (widthDp - zone.right - 24f).dp else 320.dp))
+            .padding(top = if (cornerTopLeft) statusTop + 8.dp else paneTop + 12.dp, end = 18.dp)
+            .widthIn(max = if (zone != null && cornerTopLeft) (widthDp - zone.right - 30f).dp else 320.dp))
 
         // Dole: rychlé odpovědi a lišta relace, nebo lišta kláves nad klávesnicí.
         if (!imeVisible) {

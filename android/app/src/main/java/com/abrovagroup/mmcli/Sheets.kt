@@ -400,7 +400,7 @@ fun Settings(state: AppState) {
                 }
             }
         }
-        Text("Do rohu se nic nevykreslí: terminál ho obtéká a okna zespodu do něj nesahají.", color = palette.tertiary, fontSize = 13.sp,
+        Text("V rohu nebudou žádná tlačítka a okna zespodu do něj nesahají. Terminál jde normálně až nahoru, co v rohu není vidět, stačí odrolovat.", color = palette.tertiary, fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
         SectionLabel("Terminál", palette)
         Column(Modifier.padding(horizontal = 14.dp).clip(RoundedCornerShape(18.dp)).background(palette.fill).padding(16.dp)) {
@@ -510,7 +510,7 @@ fun DeadZoneEditor(state: AppState) {
         ) { Icon(Icons.Rounded.OpenWith, "Velikost rozbitého rohu", tint = palette.foreground) }
         Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 32.dp + with(density) { WindowInsets.navigationBars.getBottom(this).toDp() })) {
             Text("Rozbitý roh", color = palette.foreground, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("Táhni kolečkem, dokud červená plocha nepřekryje rozbité místo. Aplikace tam nic nezobrazí a horní okraj oken zůstane pod ním.",
+            Text("Táhni kolečkem, dokud červená plocha nepřekryje rozbité místo. Nebudou tam žádná tlačítka a horní okraj oken zůstane pod ním.",
                 color = palette.secondary, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.weight(1f).height(52.dp).clip(CircleShape).background(palette.strongFill).clickable {
