@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rubínová atmosféra jako dlaždice v Mailu. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:type="radial"
+        android:centerX="0.22"
+        android:centerY="0.08"
+        android:gradientRadius="140dp"
+        android:startColor="#FF7A59"
+        android:centerColor="#B10F1A"
+        android:endColor="#3B0716" />
+</shape>

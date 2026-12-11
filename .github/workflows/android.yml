@@ -1,0 +1,41 @@
+name: Android
+
+# Sestaví APK pro Android. Podepisuje se ladicím klíčem; trvalým klíčem z tohoto Macu ho přepodepíše
+# android/scripts/install-usb.sh, který APK stáhne. Spojení s Macem (klíč, adresy) v APK není, aplikace ho
+# dostane při instalaci.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Sestavení
+        working-directory: android
+        run: gradle assembleRelease --no-daemon --stacktrace --warning-mode=summary
+
+      - name: Balíček
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk MMCLI.apk
+          ls -la MMCLI.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmcli-android
+          path: MMCLI.apk
+          retention-days: 30

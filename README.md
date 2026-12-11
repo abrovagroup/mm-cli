@@ -6,6 +6,7 @@ Terminál tohoto Macu v iPhonu. Po otevření aplikace je hned vidět shell Macu
 
 - **`mac/`**: MM CLI Server, malý program ve Swiftu bez závislostí. Na portu 7722 přijímá WebSocket přes TLS a každému připojení otevře skutečný pseudoterminál s přihlašovacím shellem. Běží jako `/Applications/MM CLI Server.app`, spouští se po přihlášení (LaunchAgent `com.abrovagroup.mmcli.server`) a po pádu se sám znovu spustí.
 - **`ios/`**: aplikace MM CLI pro iPhone (UIKit + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.99.6 jako emulátor terminálu).
+- **`android/`**: aplikace MM CLI pro Android (Kotlin, Jetpack Compose, OkHttp; terminál převzatý z Termuxu, viz `android/terminal/NOTICE.md`).
 
 Nová relace se zakládá v přehledu relací (klepnutí na spodní lištu). Relace přežije zavření aplikace i výpadek sítě. Výstup se mezitím ukládá (posledních 512 kB) a po návratu aplikace dostane jen to, co ještě neviděla. Po `exit` se relace zavře (poslední relace dostane nový shell). Zavření relace ukončí její shell i na Macu.
 
@@ -79,6 +80,22 @@ Vzhled vychází z aplikace Mail („sklo a atmosféra“): za terminálem jsou 
 - **Další gesta**: dvěma prsty do strany: další relace; dolů: schovat klávesnici; nahoru: klávesnice (u konverzace Napsat); roztažení: písmo. Podržení textu: výběr a kopírování. Odkazy http(s) se otevírají v Safari. Přehled všech gest je v přehledu relací (Gesta); prvních pár spuštění ukáže tip dole.
 - **Oznámení**: když Claude dokončí práci nebo čeká na odpověď, nebo doběhne příkaz delší než 20 s (nastavitelné). V jiné relaci se ukáže bublina dole (klepnutí přepne, tah dolů zavře), s aplikací na pozadí oznámení iOS. Po zamčení telefonu iOS aplikaci za chvíli uspí; spolehlivá oznámení i potom by potřebovala Apple Push (APNs).
 - **Nastavení**: vzhled tmavý / světlý / podle systému, barva relace, rozbitý roh, písmo, kurzor, hmatová odezva, oznámení, adresy Macu.
+
+## Aplikace pro Android
+
+Stejný server, protokol a vzhled jako iPhone (atmosféra a sklo podle Mailu, prázdný levý horní roh, relace na spodní liště, tah do strany přepíná relace, přehled relací, režim Čtení pro Clauda a Codex, rychlé odpovědi 1 / 2 / 3 / Esc, lišta kláves nad klávesnicí, okno Napsat s běžnou klávesnicí). Zatím bez relací z iTerm2, posílání fotek, oznámení na pozadí a vlastních příkazů.
+
+Sestavuje se v GitHub Actions (workflow `Android`, ubuntu, při změně v `android/`), výsledek je artefakt `mmcli-android` s `MMCLI.apk`. Jde to i na tomto Macu (Java 17 z Homebrew, Android SDK v `~/Library/Android/sdk`, Gradle 8.11.1): `gradle -p android assembleRelease`.
+
+```sh
+android/scripts/install-usb.sh                    # stáhne poslední APK z GitHubu, přepodepíše, nainstaluje a propojí s Macem
+android/scripts/install-usb.sh cesta/k/app.apk    # místní sestavení
+android/scripts/install-usb.sh --setup-only       # jen znovu propojit (nové adresy Macu)
+```
+
+V telefonu musí být zapnuté **Ladění přes USB** a u Xiaomi i **Instalace přes USB**. Propojení s Macem (klíč, otisk certifikátu, adresy) jde do aplikace kabelem při instalaci, v APK ani na GitHubu není. Aplikace ho uloží jen pro sebe a nezálohuje ho.
+
+Trvalý podpisový klíč je v `~/Library/Application Support/MM CLI/android-release.p12` (heslo vedle v `android-release.pass`), vznikne při první instalaci. **Zálohuj ho**: bez něj nová verze nepůjde nainstalovat přes starou.
 
 ## Zkouška bez telefonu
 

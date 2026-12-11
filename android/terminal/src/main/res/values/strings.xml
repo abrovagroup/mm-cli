@@ -1,0 +1,5 @@
+<resources>
+  <string name="paste_text">Vložit</string>
+  <string name="copy_text">Kopírovat</string>
+  <string name="text_selection_more">Další…</string>
+</resources>
