@@ -1384,6 +1384,8 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
             session.connection.upload(data, name: name, completion: done)
         }
         presentSheet(composer, medium: false)
+        // S klávesnicí iOS list roztáhne až nahoru, táhlo by pak bylo v rozbitém rohu.
+        composer.sheetPresentationController?.prefersGrabberVisible = false
     }
 
     private func presentSnippets() {
