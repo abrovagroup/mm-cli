@@ -293,8 +293,19 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
         }
     }
 
+    /// Barva relace (dlaždice, tlačítka, kurzor, atmosféra).
+    var tone: Tone { Tone.with(id: record.tone) }
+
+    func setTone(_ tone: Tone) {
+        guard record.tone != tone.id else { return }
+        record.tone = tone.id
+        applyAppearance()
+        host?.sessionRecordChanged(self)
+        scheduleUpdate()
+    }
+
     func applyAppearance(force: Bool = false) {
-        let theme = Theme.current
+        let theme = Theme.palette(for: tone)
         let prefs = Preferences.shared
         let size = CGFloat(prefs.fontSize)
         if force || abs(size - appliedFontSize) > 0.01 {
@@ -303,12 +314,17 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
         }
         if force || theme.id != appliedThemeID {
             appliedThemeID = theme.id
-            terminalView.nativeBackgroundColor = theme.background
+            // Terminál je průhledný a leží na skle. Podklad má téměř nulovou průhlednost, aby inverzní
+            // text (bloky výběru, kurzor) dostal správnou neprůhlednou barvu podkladu.
+            terminalView.nativeBackgroundColor = theme.background.withAlphaComponent(0.01)
             terminalView.nativeForegroundColor = theme.foreground
             terminalView.caretColor = theme.caret
+            terminalView.caretTextColor = theme.background
             terminalView.selectedTextBackgroundColor = theme.selection
             terminalView.installColors(theme.ansi)
-            terminalView.backgroundColor = theme.background
+            terminalView.backgroundColor = .clear
+            terminalView.isOpaque = false
+            terminalView.indicatorStyle = theme.isDark ? .white : .black
             if terminalView.keyboardAppearance != theme.keyboardAppearance {
                 terminalView.keyboardAppearance = theme.keyboardAppearance
                 if terminalView.isFirstResponder { terminalView.reloadInputViews() }
@@ -319,7 +335,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate, @preconcurrency Con
             appliedCursor = cursor
             terminalView.setCursorStyle(prefs.cursorStyle)
         }
-        keyBar.applyTheme()
+        keyBar.applyTheme(theme)
     }
 
     /// Za pinch: velikost písma jen tady, do nastavení se uloží až po skončení gesta.

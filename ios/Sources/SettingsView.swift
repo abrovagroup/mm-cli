@@ -10,33 +10,76 @@ struct SettingsView: View {
     let route: String
     let defaultHosts: [String]
     let currentHosts: [String]
+    let sessionTitle: String
+    @State var sessionTone: Tone
+    var onToneChange: (Tone) -> Void
     var onHostsChange: ([String]) -> Void
+    var onEditDeadZone: () -> Void
+    var onGestures: () -> Void
     var onDone: () -> Void
 
     @State private var hostsText = ""
     @State private var notificationsDenied = false
     @Environment(\.openURL) private var openURL
 
-    private var theme: TerminalTheme { Theme.all.first { $0.id == prefs.themeID } ?? Theme.graphite }
+    private var theme: TerminalTheme {
+        _ = prefs.appearance
+        return Theme.palette(for: sessionTone)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 10) {
-                        ForEach(Theme.all, id: \.id) { option in
-                            ThemeCard(theme: option, selected: option.id == prefs.themeID)
+                    Picker("Vzhled", selection: $prefs.appearance) {
+                        Text("Tmavý").tag("dark")
+                        Text("Světlý").tag("light")
+                        Text("Podle systému").tag("system")
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color(uiColor: theme.fill))
+                } header: {
+                    sectionHeader("Vzhled")
+                } footer: {
+                    Text("U světlého vzhledu přepni i Claude na světlý motiv příkazem /theme.")
+                }
+
+                Section {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+                        ForEach(Tone.all, id: \.id) { tone in
+                            ToneSwatch(tone: tone, selected: tone == sessionTone)
                                 .onTapGesture {
-                                    prefs.themeID = option.id
+                                    sessionTone = tone
+                                    onToneChange(tone)
+                                    Haptics.select()
                                 }
-                                .accessibilityAddTraits(option.id == prefs.themeID ? [.isButton, .isSelected] : .isButton)
                         }
                     }
-                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                    .padding(.vertical, 6)
+                    .listRowBackground(Color(uiColor: theme.fill))
                 } header: {
-                    Text("Motiv")
+                    sectionHeader("Barva relace \(sessionTitle)")
                 } footer: {
-                    Text("U světlého motivu přepni i Claude na světlý vzhled příkazem /theme.")
+                    Text("Každá relace má vlastní barvu jako projekty v Mailu. Změníš ji i podržením spodní lišty.")
+                }
+
+                Section {
+                    Toggle("Levý horní roh nechat prázdný", isOn: $prefs.deadZoneEnabled)
+                    if prefs.deadZoneEnabled {
+                        Button {
+                            onEditDeadZone()
+                        } label: {
+                            HStack {
+                                Label("Vyznačit rozbité místo", systemImage: "rectangle.dashed")
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                } header: {
+                    sectionHeader("Rozbitý displej")
+                } footer: {
+                    Text("Do rohu se nic nevykreslí: titulek je vpravo, terminál začíná pod ním a okna zespodu nesahají výš.")
                 }
 
                 Section {
@@ -60,7 +103,7 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     Toggle("Blikající kurzor", isOn: $prefs.cursorBlinks)
                 } header: {
-                    Text("Terminál")
+                    sectionHeader("Terminál")
                 } footer: {
                     Text("Písmo jde měnit i přímo v terminálu, roztažením nebo stažením dvěma prsty.")
                 }
@@ -69,8 +112,17 @@ struct SettingsView: View {
                     Toggle("Hmatová odezva", isOn: $prefs.haptics)
                     Toggle("Klávesnice hned po otevření", isOn: $prefs.keyboardOnLaunch)
                     Toggle("Zpráva z okna Napsat se i odešle", isOn: $prefs.composerSendsReturn)
+                    Button {
+                        onGestures()
+                    } label: {
+                        HStack {
+                            Label("Všechna gesta", systemImage: "hand.draw")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
                 } header: {
-                    Text("Ovládání")
+                    sectionHeader("Ovládání")
                 }
 
                 Section {
@@ -91,9 +143,9 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Oznámení")
+                    sectionHeader("Oznámení")
                 } footer: {
-                    Text("V jiné kartě se ukáže bublina, s aplikací na pozadí oznámení iOS. Po zamčení telefonu iOS aplikaci za chvíli uspí a oznámení přestanou chodit.")
+                    Text("V jiné relaci se ukáže bublina dole, s aplikací na pozadí oznámení iOS. Po zamčení telefonu iOS aplikaci za chvíli uspí a oznámení přestanou chodit.")
                 }
 
                 Section {
@@ -113,28 +165,17 @@ struct SettingsView: View {
                         onHostsChange([])
                     }
                 } header: {
-                    Text("Připojení")
+                    sectionHeader("Připojení")
                 } footer: {
                     Text("Adresy se zkouší všechny najednou, použije se první, která odpoví.")
-                }
-
-                Section {
-                    GestureRow(symbol: "hand.tap", text: "Klepnutí na terminál: klávesnice")
-                    GestureRow(symbol: "keyboard.chevron.compact.down", text: "Dvěma prsty dolů: schovat klávesnici")
-                    GestureRow(symbol: "arrow.left.arrow.right", text: "Dvěma prsty do strany: další nebo předchozí karta")
-                    GestureRow(symbol: "hand.pinch", text: "Dvěma prsty roztáhnout nebo stáhnout: velikost písma")
-                    GestureRow(symbol: "text.cursor", text: "Podržení textu: výběr a kopírování")
-                    GestureRow(symbol: "hand.point.up.left", text: "Podržení karty: přejmenovat, restartovat, zavřít")
-                    GestureRow(symbol: "plus.circle", text: "Podržení +: karta s Claudem nebo v naposledy použité složce")
-                    GestureRow(symbol: "arrow.up.arrow.down", text: "Podržení šipky na liště: opakuje se")
-                } header: {
-                    Text("Gesta")
                 }
 
                 Section {
                     LabeledContent("Verze", value: Self.version)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(SheetBackground())
             .navigationTitle("Nastavení")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -152,6 +193,10 @@ struct SettingsView: View {
         }
     }
 
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.semibold)).textCase(nil)
+    }
+
     static var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -160,57 +205,34 @@ struct SettingsView: View {
     }
 }
 
-private struct GestureRow: View {
-    let symbol: String
-    let text: String
-
-    var body: some View {
-        Label {
-            Text(text)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(.tint)
-        }
-    }
-}
-
-/// Náhled motivu: kousek terminálu (písmo terminálu) a název motivu (systémové písmo).
-private struct ThemeCard: View {
-    let theme: TerminalTheme
+/// Vzorek tónu: dlaždice se světlem a název.
+private struct ToneSwatch: View {
+    let tone: Tone
     let selected: Bool
 
     var body: some View {
-        VStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Circle().fill(Color(uiColor: Theme.online)).frame(width: 5, height: 5)
-                    Capsule().fill(Color(uiColor: theme.foreground).opacity(0.5)).frame(width: 26, height: 4)
-                }
-                Capsule().fill(Color(uiColor: UIColor(hex: theme.ansiHex[2]))).frame(width: 40, height: 4)
-                Capsule().fill(Color(uiColor: UIColor(hex: theme.ansiHex[4]))).frame(width: 30, height: 4)
-                Capsule().fill(Color(uiColor: theme.foreground).opacity(0.8)).frame(width: 46, height: 4)
-                HStack(spacing: 3) {
-                    Capsule().fill(Color(uiColor: theme.foreground).opacity(0.6)).frame(width: 14, height: 4)
-                    RoundedRectangle(cornerRadius: 1).fill(Color(uiColor: theme.caret)).frame(width: 2, height: 8)
-                }
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-            .background(Color(uiColor: theme.background), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Color(uiColor: theme.accent) : Color.primary.opacity(0.12), lineWidth: selected ? 2 : 1)
-            )
-            Text(theme.name)
-                .font(.footnote.weight(selected ? .semibold : .regular))
+        VStack(spacing: 6) {
+            TileView(item: SessionItem(id: tone.id, title: tone.name, subtitle: "", tone: tone, indicator: .idle,
+                                       attention: false, closable: false, symbol: selected ? "checkmark" : nil), size: 46)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 46 * 0.3 + 4, style: .continuous)
+                        .strokeBorder(Color(uiColor: tone.accent(dark: Theme.isDark)), lineWidth: selected ? 2 : 0)
+                        .padding(-4)
+                )
+            Text(tone.name)
+                .font(.caption.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? .primary : .secondary)
+                .lineLimit(1)
         }
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Motiv \(theme.name)")
+        .accessibilityLabel("Barva \(tone.name)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 
-/// Ukázka plochy terminálu ve zvoleném motivu a velikosti písma.
+/// Ukázka plochy terminálu ve zvoleném vzhledu a velikosti písma (písmo terminálu jen tady).
 private struct TerminalPreview: View {
     let theme: TerminalTheme
     let size: Double
@@ -229,7 +251,7 @@ private struct TerminalPreview: View {
         .minimumScaleFactor(0.5)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: theme.background), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color(uiColor: theme.background), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityHidden(true)
     }
 }
@@ -244,7 +266,7 @@ struct SnippetsView: View {
 
     @State private var editing: Snippet?
 
-    private var theme: TerminalTheme { Theme.all.first { $0.id == prefs.themeID } ?? Theme.graphite }
+    private var theme: TerminalTheme { Theme.current }
 
     var body: some View {
         NavigationStack {
@@ -286,9 +308,11 @@ struct SnippetsView: View {
                 } header: {
                     Text("Moje příkazy")
                 } footer: {
-                    Text("Klepnutím se příkaz spustí v aktuální kartě. Podržením nebo tažením doprava ho upravíš.")
+                    Text("Klepnutím se příkaz spustí v aktuální relaci. Tahem doprava nebo podržením ho upravíš, tahem doleva smažeš.")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(SheetBackground())
             .navigationTitle("Příkazy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

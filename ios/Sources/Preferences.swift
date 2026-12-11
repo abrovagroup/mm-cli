@@ -18,7 +18,8 @@ final class Preferences: ObservableObject {
 
     private let defaults = UserDefaults.standard
 
-    @Published var themeID: String { didSet { store(themeID, "themeID") } }
+    /// "dark", "light" nebo "system"
+    @Published var appearance: String { didSet { store(appearance, "appearance") } }
     @Published var fontSize: Double { didSet { store(fontSize, "fontSize") } }
     /// "bar", "block" nebo "underline"
     @Published var cursorShape: String { didSet { store(cursorShape, "cursorShape") } }
@@ -31,6 +32,17 @@ final class Preferences: ObservableObject {
     @Published var commandThreshold: Int { didSet { store(commandThreshold, "commandThreshold") } }
     @Published var composerSendsReturn: Bool { didSet { store(composerSendsReturn, "composerSendsReturn") } }
     @Published var snippets: [Snippet] { didSet { storeCodable(snippets, "snippets") } }
+    /// Rozbitý roh displeje: levý horní roh (na výšku) zůstane prázdný.
+    @Published var deadZoneEnabled: Bool { didSet { store(deadZoneEnabled, "deadZoneEnabled") } }
+    /// Šířka prázdného rohu v podílu šířky displeje na výšku.
+    @Published var deadZoneWidth: Double { didSet { store(deadZoneWidth, "deadZoneWidth") } }
+    /// Výška prázdného rohu v bodech od horního okraje displeje na výšku (0: výchozí).
+    @Published var deadZoneHeight: Double { didSet { store(deadZoneHeight, "deadZoneHeight") } }
+    /// Kolikrát se už ukázal tip s gesty.
+    var tipsShown: Int {
+        get { defaults.integer(forKey: "tipsShown") }
+        set { defaults.set(newValue, forKey: "tipsShown") }
+    }
 
     /// Poslední odeslané zprávy z okna Napsat (nejnovější první).
     private(set) var composerHistory: [String]
@@ -42,7 +54,8 @@ final class Preferences: ObservableObject {
 
     private init() {
         let d = UserDefaults.standard
-        themeID = d.string(forKey: "themeID") ?? Theme.graphite.id
+        // Dřívější motivy: Papír byl světlý, Grafit a Půlnoc tmavé.
+        appearance = d.string(forKey: "appearance") ?? (d.string(forKey: "themeID") == "papir" ? "light" : "dark")
         let savedFont = d.double(forKey: "fontSize")
         fontSize = savedFont > 0 ? savedFont : 13
         cursorShape = d.string(forKey: "cursorShape") ?? "bar"
@@ -59,6 +72,10 @@ final class Preferences: ObservableObject {
         } else {
             snippets = Preferences.defaultSnippets
         }
+        deadZoneEnabled = d.object(forKey: "deadZoneEnabled") as? Bool ?? true
+        let zoneWidth = d.double(forKey: "deadZoneWidth")
+        deadZoneWidth = zoneWidth > 0 ? zoneWidth : DeadZone.defaultWidth
+        deadZoneHeight = d.double(forKey: "deadZoneHeight")
         composerHistory = d.stringArray(forKey: "composerHistory") ?? []
         recentDirectories = d.stringArray(forKey: "recentDirectories") ?? []
     }
@@ -122,6 +139,8 @@ struct SessionRecord: Codable, Equatable {
     var lastTitle: String?
     var cwd: String?
     var prefersReading: Bool?
+    /// Tón relace (Tone.id), barva dlaždice, tlačítek a atmosféry.
+    var tone: String?
 }
 
 enum SessionStore {

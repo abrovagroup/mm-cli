@@ -9,7 +9,7 @@ protocol KeyBarActions: AnyObject {
 }
 
 /// Lišta nad klávesnicí: vlevo skrýt klávesnici, uprostřed posuvný pás kláves terminálu,
-/// vpravo nabídka Claude.
+/// vpravo akce a Claude. Tah dolů po liště klávesnici schová.
 final class KeyBar: UIView, UIInputViewAudioFeedback {
     weak var terminal: TerminalView?
     weak var actions: KeyBarActions?
@@ -31,6 +31,7 @@ final class KeyBar: UIView, UIInputViewAudioFeedback {
     private var keyButtons: [KeyButton] = []
     private weak var ctrlButton: KeyButton?
     private weak var altButton: KeyButton?
+    private var theme: TerminalTheme?
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 58))
@@ -64,7 +65,7 @@ final class KeyBar: UIView, UIInputViewAudioFeedback {
         claudeButton.translatesAutoresizingMaskIntoConstraints = false
         claudeButton.setImage(UIImage(systemName: "asterisk",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)), for: .normal)
-        claudeButton.accessibilityLabel = "Claude"
+        claudeButton.accessibilityLabel = "Akce a Claude"
         claudeButton.showsMenuAsPrimaryAction = true
         claudeButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             MainActor.assumeIsolated {
@@ -95,6 +96,9 @@ final class KeyBar: UIView, UIInputViewAudioFeedback {
             .text("["), .text("]"), .text("("), .text(")"), .home, .end,
         ]
         for key in keys { stack.addArrangedSubview(makeButton(for: key)) }
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
+        swipe.direction = .down
+        addGestureRecognizer(swipe)
 
         NSLayoutConstraint.activate([
             hidePanel.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
@@ -131,7 +135,12 @@ final class KeyBar: UIView, UIInputViewAudioFeedback {
             stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -4),
             stack.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
         ])
-        applyTheme()
+        applyTheme(Theme.current)
+    }
+
+    @objc private func swipedDown() {
+        Haptics.tap()
+        actions?.keyBarHideKeyboard(self)
     }
 
     private func makeButton(for key: Key) -> KeyButton {
@@ -200,8 +209,8 @@ final class KeyBar: UIView, UIInputViewAudioFeedback {
         return button
     }
 
-    func applyTheme() {
-        let theme = Theme.current
+    func applyTheme(_ theme: TerminalTheme) {
+        self.theme = theme
         overrideUserInterfaceStyle = theme.userInterfaceStyle
         hideButton.tintColor = theme.foreground
         claudeButton.tintColor = theme.accent
@@ -322,9 +331,9 @@ final class KeyButton: UIControl {
     private func refresh(animated: Bool) {
         let changes = {
             if self.isActive {
-                self.fill.backgroundColor = self.theme.accent
-                self.label.textColor = self.theme.onAccent
-                self.icon.tintColor = self.theme.onAccent
+                self.fill.backgroundColor = self.theme.accentFill
+                self.label.textColor = .white
+                self.icon.tintColor = .white
             } else {
                 self.fill.backgroundColor = self.isHighlighted ? self.theme.strongFill : .clear
                 let color = self.isProminent ? self.theme.accent : self.theme.foreground

@@ -26,9 +26,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let controller = MainViewController()
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = controller
-        window.overrideUserInterfaceStyle = theme.userInterfaceStyle
+        window.overrideUserInterfaceStyle = Preferences.shared.appearance == "system" ? .unspecified : theme.userInterfaceStyle
         window.tintColor = theme.accent
-        window.backgroundColor = theme.background
+        window.backgroundColor = UIColor(hex: theme.tone.atmosphere(dark: theme.isDark).base)
         window.makeKeyAndVisible()
         self.window = window
         self.controller = controller

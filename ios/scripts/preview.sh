@@ -72,14 +72,14 @@ shot() {
 }
 
 shot 0-cteni 8 -MMReader
-shot 1-karty 9
+shot 1-relace 9
 shot 2-klavesnice 9 -MMFirst -MMKeyboard
 shot 3-bublina 8 -MMFirst -MMToast
-shot 4-napsat 9 -MMComposer
-shot 5-prikazy 9 -MMSnippets
-shot 6-nastaveni 9 -MMSettings
-xcrun simctl spawn "$DEVICE" defaults write "$BUNDLE" themeID papir
-shot 7-papir 9 -MMFirst
-xcrun simctl spawn "$DEVICE" defaults write "$BUNDLE" themeID pulnoc
-shot 8-pulnoc 9 -MMKeyboard
+shot 4-prehled 10 -MMSessions
+shot 5-napsat 9 -MMComposer
+shot 6-prikazy 9 -MMSnippets
+shot 7-nastaveni 9 -MMSettings
+shot 8-roh 8 -MMDeadZone
+xcrun simctl spawn "$DEVICE" defaults write "$BUNDLE" appearance light
+shot 9-svetly 9 -MMFirst -MMTip
 ls -la "$OUT"

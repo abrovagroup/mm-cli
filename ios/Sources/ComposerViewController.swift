@@ -11,6 +11,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
     var uploader: ((Data, String, @escaping (Result<String, Error>) -> Void) -> Void)?
 
     private let targetTitle: String
+    private let theme: TerminalTheme
     private let textView = UITextView()
     private let placeholder = UILabel()
     private let titleLabel = UILabel()
@@ -25,15 +26,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
 
     private static let draftKey = "composerDraft"
 
-    init(targetTitle: String) {
+    init(targetTitle: String, tone: Tone) {
         self.targetTitle = targetTitle
+        theme = Theme.palette(for: tone)
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
-        if let sheet = sheetPresentationController {
-            sheet.detents = [.large()]
-            sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = 28
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) se nepoužívá") }
@@ -44,8 +41,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let theme = Theme.current
-        view.backgroundColor = theme.background
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+        } else {
+            view.backgroundColor = theme.background
+        }
         overrideUserInterfaceStyle = theme.userInterfaceStyle
         view.tintColor = theme.accent
 
@@ -59,8 +59,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
 
         sendButton.translatesAutoresizingMaskIntoConstraints = false
         sendButton.setImage(UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)), for: .normal)
-        sendButton.tintColor = theme.onAccent
-        sendButton.backgroundColor = theme.accent
+        sendButton.tintColor = .white
+        sendButton.backgroundColor = theme.accentFill
         sendButton.layer.cornerRadius = 18
         sendButton.accessibilityLabel = "Odeslat"
         sendButton.addTarget(self, action: #selector(send), for: .touchUpInside)
@@ -71,7 +71,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
         titleLabel.textColor = theme.foreground
         titleLabel.textAlignment = .center
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.text = "do karty \(targetTitle)"
+        subtitleLabel.text = "do relace \(targetTitle)"
         subtitleLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
         subtitleLabel.textColor = theme.secondaryText
         subtitleLabel.textAlignment = .center
@@ -189,7 +189,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
             return updated
         }
         button.configuration = configuration
-        button.tintColor = Theme.current.foreground
+        button.tintColor = theme.foreground
     }
 
     private func refreshReturnButton() {
@@ -197,7 +197,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, PHPick
         let on = returnButton.isSelected
         configuration.image = UIImage(systemName: on ? "checkmark.circle.fill" : "circle",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        configuration.baseForegroundColor = on ? Theme.current.accent : Theme.current.secondaryText
+        configuration.baseForegroundColor = on ? theme.accent : theme.secondaryText
         returnButton.configuration = configuration
     }
 

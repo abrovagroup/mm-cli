@@ -5,6 +5,7 @@ final class AgentReaderView: UITextView, UITextViewDelegate {
     var onScroll: ((Bool) -> Void)?
     private var screen: String?
     private var agentName = ""
+    private var tone: Tone = .ruby
     private var expanded = Set<Int>()
     private var pending: String?
     private var rendering = false
@@ -17,7 +18,8 @@ final class AgentReaderView: UITextView, UITextViewDelegate {
         translatesAutoresizingMaskIntoConstraints = false
         isEditable = false
         alwaysBounceVertical = true
-        textContainerInset = UIEdgeInsets(top: 14, left: 10, bottom: 20, right: 10)
+        textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 24, right: 8)
+        backgroundColor = .clear
         accessibilityLabel = "Čtení konverzace"
         delegate = self
     }
@@ -32,8 +34,9 @@ final class AgentReaderView: UITextView, UITextViewDelegate {
         attributedText = nil
     }
 
-    func show(_ value: String, agent: String) {
-        let theme = Theme.current
+    func show(_ value: String, agent: String, tone: Tone) {
+        self.tone = tone
+        let theme = Theme.palette(for: tone)
         let key = "\(theme.id)-\(Preferences.shared.fontSize)-\(traitCollection.preferredContentSizeCategory.rawValue)"
         if styleKey == key, agentName == agent, screen == value { pending = nil; return }
         let styleChanged = styleKey != key || agentName != agent
@@ -69,8 +72,9 @@ final class AgentReaderView: UITextView, UITextViewDelegate {
     private func render() {
         rendering = true
         defer { rendering = false }
-        let theme = Theme.current
-        backgroundColor = theme.background
+        let theme = Theme.palette(for: tone)
+        backgroundColor = .clear
+        indicatorStyle = theme.isDark ? .white : .black
         tintColor = theme.accent
         linkTextAttributes = [.foregroundColor: theme.accent, .underlineStyle: 0]
         let size = CGFloat(Preferences.shared.fontSize) + 3
