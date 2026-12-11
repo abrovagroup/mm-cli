@@ -9,7 +9,10 @@ plugins {
 
 val keystore = System.getenv("MMCLI_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
 val keystorePassword = System.getenv("MMCLI_KEYSTORE_PASSWORD")
-val build = (System.getenv("GITHUB_RUN_NUMBER") ?: System.getenv("MMCLI_BUILD") ?: "1").toInt()
+val build = System.getenv("GITHUB_RUN_NUMBER") ?: "local"
+// Číslo verze podle času (minuty), ať každá další verze jde nainstalovat přes předchozí,
+// ať je z GitHubu nebo z tohoto Macu.
+val versionMinutes = (System.currentTimeMillis() / 60_000).toInt()
 
 android {
     namespace = "com.abrovagroup.mmcli"
@@ -19,7 +22,7 @@ android {
         applicationId = "com.abrovagroup.mmcli"
         minSdk = 29
         targetSdk = 35
-        versionCode = build
+        versionCode = versionMinutes
         versionName = "2.1.$build"
     }
 
