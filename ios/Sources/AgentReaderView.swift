@@ -6,14 +6,6 @@ final class AgentReaderView: UITextView, UITextViewDelegate {
     private var screen: String?
     private var agentName = ""
     private var tone: Tone = .ruby
-    /// Místo nahoře pod výřezem rozbitého rohu, ať začátek konverzace není schovaný.
-    var topClearance: CGFloat = 0 {
-        didSet {
-            guard topClearance != oldValue else { return }
-            textContainerInset.top = 10 + topClearance
-            if followEnd { setNeedsLayout() }
-        }
-    }
     private var expanded = Set<Int>()
     private var pending: String?
     private var rendering = false

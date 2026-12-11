@@ -84,8 +84,9 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         pane.translatesAutoresizingMaskIntoConstraints = false
         container.translatesAutoresizingMaskIntoConstraints = false
         container.clipsToBounds = true
+        container.layer.cornerRadius = 18
+        container.layer.cornerCurve = .continuous
         pane.addSubview(container)
-        pane.content = container
         bar.delegate = self
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         bottomStack.axis = .vertical
@@ -209,58 +210,36 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
         updateZoneLayout()
     }
 
-    /// Rozbitý roh: na výšku sklo s terminálem sahá až nahoru a roh vynechá výřezem (tvar L),
-    /// na šířku je terminál vedle rohu. Lišta i stav spojení jsou mimo roh.
+    /// Rozbitý roh: terminál jde normálně přes celou plochu (i pod roh, co tam nebude vidět, se
+    /// odroluje), v rohu jen nesmí být žádné ovládání. Lišta a stav spojení jsou mimo roh.
     private func updateZoneLayout() {
         let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
         let newZone = DeadZone.rect(in: view.bounds.size, orientation: orientation)
         let safe = view.safeAreaInsets
         let landscape = orientation.isLandscape
-        var leading = safe.left + 8
-        var trailing = safe.right + 8
         var barLeft = safe.left + 12
-        var notchCorner = false
+        var statusBand = false
         if newZone != .zero {
             if newZone.minY <= 0 && newZone.minX <= 0 && !landscape {
-                notchCorner = true
+                statusBand = true
                 if statusLeading.constant != newZone.maxX + 12 { statusLeading.constant = newZone.maxX + 12 }
-            } else if newZone.minY <= 0 {
-                // Vpravo nahoře (na šířku): terminál vedle rohu.
-                trailing = max(trailing, view.bounds.width - newZone.minX + 8)
-            } else if newZone.minX <= 0 {
-                // Vlevo dole (na šířku): terminál i lišta vpravo od rohu.
-                leading = max(leading, newZone.maxX + 8)
+            } else if newZone.minX <= 0 && newZone.maxY >= view.bounds.height {
+                // Vlevo dole (na šířku): lišta vpravo od rohu.
                 barLeft = max(barLeft, newZone.maxX + 12)
             }
         }
+        let leading = safe.left + 8
+        let trailing = safe.right + 8
         let barRight = safe.right + 12
-        var changed = false
-        func set(_ constraint: NSLayoutConstraint, _ value: CGFloat) {
-            guard constraint.constant != value else { return }
-            constraint.constant = value
-            changed = true
-        }
-        set(paneLeading, leading)
-        set(paneTrailing, trailing)
-        set(barLeading, barLeft)
-        set(barTrailing, barRight)
-        if statusInBand.first?.isActive != notchCorner {
-            NSLayoutConstraint.deactivate(notchCorner ? statusOnPane : statusInBand)
-            NSLayoutConstraint.activate(notchCorner ? statusInBand : statusOnPane)
-            changed = true
+        if paneLeading.constant != leading { paneLeading.constant = leading }
+        if paneTrailing.constant != trailing { paneTrailing.constant = trailing }
+        if barLeading.constant != barLeft { barLeading.constant = barLeft }
+        if barTrailing.constant != barRight { barTrailing.constant = barRight }
+        if statusInBand.first?.isActive != statusBand {
+            NSLayoutConstraint.deactivate(statusBand ? statusOnPane : statusInBand)
+            NSLayoutConstraint.activate(statusBand ? statusInBand : statusOnPane)
         }
         zone = newZone
-        // Výřez se počítá ze skutečné polohy skla, po změně konstant ho nejdřív rozvrhnout.
-        if changed { view.layoutIfNeeded() }
-        var notch = CGSize.zero
-        if notchCorner {
-            let frame = pane.frame
-            notch = CGSize(width: max(0, newZone.maxX + 8 - frame.minX), height: max(0, newZone.maxY + 8 - frame.minY))
-        }
-        pane.notch = notch
-        let clearance = max(0, notch.height - 10)
-        reader.topClearance = clearance
-        peekReader.topClearance = clearance
     }
 
     private func makeSession(_ record: SessionRecord, config: AppConfig) -> TerminalSession {
@@ -1510,18 +1489,10 @@ final class MainViewController: UIViewController, TerminalSessionHost, KeyBarAct
 }
 
 /// Sklo pod terminálem: tónovaná plocha s jemným odleskem okraje (jako panely v Mailu).
-/// Na výšku sahá až nahoru a rozbitý roh vynechá výřezem (tvar L), terminál pod výřezem
-/// se nevykreslí.
 final class PaneView: UIView {
-    /// Výřez vlevo nahoře v bodech skla (šířka od levého okraje, výška od horního), nebo nic.
-    var notch: CGSize = .zero { didSet { if notch != oldValue { setNeedsLayout() } } }
-    /// Obsah (terminál a čtení), který se ořízne stejným tvarem.
-    weak var content: UIView?
-
     private let fill = CAShapeLayer()
     private let rim = CAGradientLayer()
     private let rimMask = CAShapeLayer()
-    private let contentMask = CAShapeLayer()
     private static let radius: CGFloat = 26
 
     override init(frame: CGRect) {
@@ -1555,48 +1526,12 @@ final class PaneView: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let shape = PaneView.shape(in: bounds, notch: notch, radius: PaneView.radius, inner: 18)
+        let shape = UIBezierPath(roundedRect: bounds, cornerRadius: PaneView.radius).cgPath
         fill.frame = bounds
         fill.path = shape
         rim.frame = bounds
-        rimMask.path = PaneView.shape(in: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                      notch: notch == .zero ? .zero : CGSize(width: notch.width - 0.5, height: notch.height - 0.5),
-                                      radius: PaneView.radius - 0.5, inner: 18.5)
+        rimMask.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: PaneView.radius - 0.5).cgPath
         layer.shadowPath = shape
-        if let content {
-            let frame = content.frame
-            if notch == .zero {
-                content.layer.mask = nil
-            } else {
-                // Výřez pro obsah o kousek větší, ať text nelepí na hranu skla.
-                let local = CGSize(width: notch.width - frame.minX + 6, height: notch.height - frame.minY + 6)
-                contentMask.frame = content.bounds
-                contentMask.path = PaneView.shape(in: content.bounds, notch: local, radius: 18, inner: 12)
-                content.layer.mask = contentMask
-            }
-        }
         CATransaction.commit()
-    }
-
-    /// Zaoblený obdélník, případně s výřezem vlevo nahoře (zaoblené i vnitřní rohy).
-    static func shape(in rect: CGRect, notch: CGSize, radius: CGFloat, inner: CGFloat) -> CGPath {
-        guard notch.width > 0, notch.height > 0, notch.width < rect.width - 2 * radius,
-              notch.height < rect.height - 2 * radius else {
-            return UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
-        }
-        let nx = rect.minX + notch.width
-        let ny = rect.minY + notch.height
-        let points = [
-            CGPoint(x: nx, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY),
-            CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX, y: ny), CGPoint(x: nx, y: ny),
-        ]
-        let radii = [min(radius, notch.height / 2), radius, radius, radius, min(radius, notch.width / 2), min(inner, notch.height / 2)]
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: nx, y: (rect.minY + ny) / 2))
-        for index in points.indices {
-            path.addArc(tangent1End: points[index], tangent2End: points[(index + 1) % points.count], radius: radii[index])
-        }
-        path.closeSubpath()
-        return path
     }
 }

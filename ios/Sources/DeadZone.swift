@@ -145,7 +145,7 @@ final class DeadZoneEditorViewController: UIViewController {
         titleLabel.font = Theme.titleFont(size: 30)
         titleLabel.textColor = theme.foreground
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.text = "Táhni kolečkem, dokud červená plocha nepřekryje rozbité místo. Aplikace tam nic nezobrazí a horní okraj oken zůstane pod ním."
+        bodyLabel.text = "Táhni kolečkem, dokud červená plocha nepřekryje rozbité místo. Nebudou tam žádná tlačítka a horní okraj oken zůstane pod ním."
         bodyLabel.font = UIFont.systemFont(ofSize: 16)
         bodyLabel.textColor = theme.secondaryText
         bodyLabel.numberOfLines = 0
