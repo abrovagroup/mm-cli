@@ -562,6 +562,7 @@ fun MMSession.item(): SessionItem {
     val symbol = when {
         isClaude -> "✳"
         readingAgent == "Codex" -> "</>"
+        isDesktop -> "⌘"
         displayTitle == "~" -> "⌂"
         else -> null
     }
@@ -569,7 +570,7 @@ fun MMSession.item(): SessionItem {
 }
 
 fun subtitle(session: MMSession): String {
-    var place = session.cwd?.let(MMSession::displayPath) ?: ""
+    var place = session.cwd?.let(MMSession::displayPath) ?: if (session.isDesktop) "iTerm2 na Macu" else ""
     if (place == session.displayTitle) place = ""
     val status = when (session.indicator) {
         Indicator.OFFLINE -> "bez spojení"
@@ -787,12 +788,18 @@ fun SessionMenu(state: AppState, session: MMSession, expanded: Boolean, onDismis
                 )
             }
         }
-        DropdownMenuItem(text = { Text("Nová relace ve stejné složce", color = palette.foreground) }, enabled = session.cwd != null,
-            onClick = { onDismiss(); state.addSession(directory = session.cwd) })
+        if (!session.isDesktop) {
+            DropdownMenuItem(text = { Text("Nová relace ve stejné složce", color = palette.foreground) }, enabled = session.cwd != null,
+                onClick = { onDismiss(); state.addSession(directory = session.cwd) })
+        }
         DropdownMenuItem(text = { Text("Všechny relace", color = palette.foreground) }, onClick = { onDismiss(); state.sheet = Sheet.OVERVIEW })
-        HorizontalDivider(color = palette.fill)
-        DropdownMenuItem(text = { Text("Restartovat shell", color = palette.foreground) }, onClick = { onDismiss(); state.confirmRestart = session })
-        DropdownMenuItem(text = { Text("Zavřít relaci", color = Status.offline) }, onClick = { onDismiss(); state.requestClose(session) })
+        if (!session.isDesktop) {
+            HorizontalDivider(color = palette.fill)
+            DropdownMenuItem(text = { Text("Restartovat shell", color = palette.foreground) }, onClick = { onDismiss(); state.confirmRestart = session })
+            DropdownMenuItem(text = { Text("Zavřít relaci", color = Status.offline) }, onClick = { onDismiss(); state.requestClose(session) })
+        } else {
+            Text("Panel iTerm2 se zavírá na Macu.", color = palette.tertiary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
     }
 }
 

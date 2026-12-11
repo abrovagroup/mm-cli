@@ -83,7 +83,7 @@ Vzhled vychází z aplikace Mail („sklo a atmosféra“): za terminálem jsou 
 
 ## Aplikace pro Android
 
-Stejný server, protokol a vzhled jako iPhone (atmosféra a sklo podle Mailu, prázdný levý horní roh, relace na spodní liště, tah do strany přepíná relace, přehled relací, režim Čtení pro Clauda a Codex, rychlé odpovědi 1 / 2 / 3 / Esc, lišta kláves nad klávesnicí, okno Napsat s běžnou klávesnicí). Zatím bez relací z iTerm2, posílání fotek, oznámení na pozadí a vlastních příkazů.
+Stejný server, protokol a vzhled jako iPhone (atmosféra a sklo podle Mailu, prázdný levý horní roh, relace na spodní liště, tah do strany přepíná relace, přehled relací, režim Čtení pro Clauda a Codex, rychlé odpovědi 1 / 2 / 3 / Esc, lišta kláves nad klávesnicí, okno Napsat s běžnou klávesnicí). Otevřené panely iTerm2 z Macu se objeví jako další relace (zrcadlení obrazovky, psaní do panelu, čtení u Clauda a Codexu). Zatím bez posílání fotek, oznámení na pozadí a vlastních příkazů. Relace založené v iPhonu vidí jen iPhone a naopak (server je jinému telefonu nevypisuje).
 
 Sestavuje se v GitHub Actions (workflow `Android`, ubuntu, při změně v `android/`), výsledek je artefakt `mmcli-android` s `MMCLI.apk`. Jde to i na tomto Macu (Java 17 z Homebrew, Android SDK v `~/Library/Android/sdk`, Gradle 8.11.1): `gradle -p android assembleRelease`.
 

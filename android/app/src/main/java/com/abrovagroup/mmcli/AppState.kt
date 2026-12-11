@@ -100,10 +100,14 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
     fun setActive(active: Boolean) {
         appActive = active
         if (active) {
+            updateVisibility()
             current?.resume()
             sessions.forEach { it.resume() }
         } else {
-            sessions.forEach { it.suspend() }
+            sessions.forEach {
+                it.connection.watchesDesktop = false
+                it.suspend()
+            }
         }
     }
 
@@ -120,8 +124,15 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
 
     fun select(session: MMSession) = sessions.indexOf(session).takeIf { it >= 0 }?.let(::select)
 
+    /** Vidět je jen vybraná relace: jen ta se ptá na panely iTerm2, zrcadlené panely mimo obrazovku se odpojí. */
     private fun updateVisibility() {
-        sessions.forEachIndexed { index, session -> session.isVisible = index == selected }
+        sessions.forEachIndexed { index, session ->
+            val visible = index == selected
+            session.isVisible = visible
+            session.connection.watchesDesktop = appActive && visible
+            if (session.isDesktop && !visible && session.state != Connection.State.Idle) session.suspend()
+            if (visible && appActive) session.resume()
+        }
     }
 
     fun requestKeyboard() {
@@ -131,7 +142,7 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
 
     fun addSession(directory: String? = null, command: String? = null) {
         val config = config ?: return
-        if (sessions.size >= MAX_SESSIONS) {
+        if (sessions.count { !it.isDesktop } >= MAX_SESSIONS) {
             toast = ToastData("Víc relací nejde", "Nejvýš $MAX_SESSIONS. Nějakou zavři v přehledu tahem doleva.", Status.pending)
             return
         }
@@ -147,7 +158,7 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
     }
 
     fun requestClose(session: MMSession) {
-        if (session !in sessions) return
+        if (session !in sessions || session.isDesktop) return
         if (session.isBusy) confirmClose = session else close(session)
     }
 
@@ -252,6 +263,54 @@ class AppState(private val context: Context, val store: Store) : MMSession.Host 
 
     override fun bell(session: MMSession) {
         if (session !== current) session.markAttention()
+    }
+
+    private var lastDesktopError: String? = null
+
+    override fun desktopSnapshot(session: MMSession, rows: List<Pair<String, String>>) {
+        if (session !== current) return
+        lastDesktopError = null
+        syncDesktopTabs(rows)
+    }
+
+    override fun desktopError(session: MMSession, reason: String) {
+        if (reason == lastDesktopError) return
+        lastDesktopError = reason
+        toast = ToastData("Synchronizace iTerm2", reason, Status.pending)
+    }
+
+    /** Panely iTerm2 na Macu jako relace: nové přibydou, zavřené zmizí, stejné názvy se očíslují. */
+    private fun syncDesktopTabs(rows: List<Pair<String, String>>) {
+        val config = config ?: return
+        val counts = rows.groupingBy { it.second }.eachCount()
+        val positions = mutableMapOf<String, Int>()
+        val ids = mutableSetOf<String>()
+        val added = mutableListOf<MMSession>()
+        val existing = sessions.associateBy { it.record.serverID }
+        for ((id, name) in rows) {
+            val uuid = id.removePrefix("iterm:")
+            if (!id.startsWith("iterm:") || runCatching { java.util.UUID.fromString(uuid) }.isFailure || !ids.add(id)) continue
+            val tab = existing[id] ?: MMSession(SessionRecord(id), config, this).also { added += it }
+            val position = (positions[name] ?: 0) + 1
+            positions[name] = position
+            val title = name.ifEmpty { "iTerm2" }
+            tab.updateDesktopName(if ((counts[name] ?: 0) > 1) "$title · $position" else title)
+        }
+        val removed = sessions.filter { it.isDesktop && it.record.serverID !in ids }
+        if (added.isEmpty() && removed.isEmpty()) return
+        val previous = current
+        removed.forEach { it.close(killRemote = false) }
+        sessions.removeAll(removed)
+        sessions.addAll(added)
+        added.forEach(::assignToneIfNeeded)
+        if (sessions.isEmpty()) {
+            val fresh = MMSession(SessionRecord(SessionRecord.newID()), config, this)
+            sessions += fresh
+            assignToneIfNeeded(fresh)
+        }
+        selected = sessions.indexOf(previous).takeIf { it >= 0 } ?: minOf(selected, sessions.size - 1)
+        updateVisibility()
+        save()
     }
 
     fun later(millis: Long, block: () -> Unit) = main.postDelayed(block, millis)

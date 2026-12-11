@@ -40,6 +40,8 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
         fun copyToClipboard(text: String)
         fun clipboardText(): String?
         fun bell(session: MMSession)
+        fun desktopSnapshot(session: MMSession, rows: List<Pair<String, String>>)
+        fun desktopError(session: MMSession, reason: String)
     }
 
     val connection = Connection(config, record.serverID, this)
@@ -82,6 +84,13 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
             if (value && attention) attention = false
         }
 
+    /** Panel iTerm2 na Macu: název z iTerm2 a poslední text jeho obrazovky. */
+    val isDesktop get() = connection.isDesktop
+    var desktopName by mutableStateOf(record.lastTitle)
+        private set
+    private var lastDesktopScreen: String? = null
+    private var desktopAgent by mutableStateOf<String?>(null)
+
     private var commandStart = 0L
     private var shellReady = false
     private var startupInput: String? = null
@@ -102,6 +111,7 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
             val busy = runningCommand != null || claudeState != null
             if (busy) terminalTitle?.takeIf { it.isNotBlank() }?.let { return it }
             runningCommand?.let { return commandName(it) }
+            if (isDesktop) desktopName?.takeIf { it.isNotBlank() }?.let { return it }
             cwd?.let { return folderName(it) }
             return record.lastTitle ?: "Terminál"
         }
@@ -112,16 +122,18 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
 
     val readingAgent: String?
         get() = when {
+            isDesktop -> desktopAgent
             isClaude -> "Claude Code"
             runningCommand?.let { commandName(it) } == "codex" -> "Codex"
             else -> null
         }
 
-    val hasReadingMode get() = readingAgent != null
-    val readsScreen get() = hasReadingMode && (prefersReading ?: true)
+    val hasReadingMode get() = isDesktop || readingAgent != null
+    val readsScreen get() = hasReadingMode && (prefersReading ?: (readingAgent != null))
 
     val indicator: Indicator
         get() {
+            if (isDesktop && !isVisible) return Indicator.IDLE
             when (state) {
                 is Connection.State.Connected -> Unit
                 is Connection.State.Connecting, Connection.State.Idle -> return Indicator.CONNECTING
@@ -145,7 +157,10 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
 
     // MARK: Ovládání
 
-    fun resume() = connection.resume()
+    /** Panel iTerm2 se připojuje, jen když je vidět (zrcadlení stojí Mac práci). */
+    fun resume() {
+        if (!isDesktop || isVisible) connection.resume()
+    }
     fun suspend() = connection.suspend()
 
     /** Napíše text do terminálu, jako by ho uživatel psal. */
@@ -197,8 +212,29 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
         if (!isVisible && !attention) attention = true
     }
 
+    fun updateDesktopName(name: String) {
+        if (desktopName == name) return
+        desktopName = name
+        record.lastTitle = name
+    }
+
+    /** Text obrazovky panelu iTerm2: místo terminálu se zobrazí celý znovu. */
+    fun showDesktopScreen(screen: String) {
+        if (screen == lastDesktopScreen) return
+        lastDesktopScreen = screen
+        desktopAgent = AgentScreen.identify(desktopName, screen)
+        // Prázdné buňky vpravo na širokém Macu pryč, ať se řádky zalomí podle telefonu.
+        val text = screen.split('\n').joinToString("\r\n") { line ->
+            line.filter { !it.isISOControl() }.trimEnd()
+        }.trim('\r', '\n')
+        val bytes = ("\u001b[3J\u001b[H\u001b[2J" + text).toByteArray()
+        terminal.feed(bytes, bytes.size)
+        revision++
+    }
+
     /** Text pro čtení: posledních pár set řádků, zalomené řádky spojené. */
     fun readingText(): String {
+        if (isDesktop) return lastDesktopScreen ?: ""
         val emulator = terminal.emulator ?: return ""
         val text = runCatching { emulator.screen.transcriptTextWithFullLinesJoined }.getOrDefault("")
         val lines = text.split('\n')
@@ -337,6 +373,13 @@ class MMSession(val record: SessionRecord, config: MacConfig, private val host: 
         record.serverID = id
         host.sessionRecordChanged(this)
     }
+
+    override fun onDesktopSnapshot(rows: List<Pair<String, String>>, screen: String?) {
+        if (screen != null && isDesktop) showDesktopScreen(screen)
+        host.desktopSnapshot(this, rows)
+    }
+
+    override fun onDesktopError(reason: String) = host.desktopError(this, reason)
 
     override fun onConnected() {
         host.sessionConnected(this)

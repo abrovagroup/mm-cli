@@ -199,6 +199,7 @@ fun Overview(state: AppState) {
             })
             SwipeToDismissBox(
                 dismiss,
+                enableDismissFromEndToStart = !session.isDesktop,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)),
                 backgroundContent = {
                     val toEnd = dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd

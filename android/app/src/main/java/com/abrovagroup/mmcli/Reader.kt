@@ -26,6 +26,17 @@ object AgentScreen {
     enum class Style { TEXT, QUESTION, ANSWER, CODE, TOOL, STATUS }
     data class Block(val style: Style, var text: String)
 
+    /** Pozná Clauda nebo Codex v panelu iTerm2 podle názvu a obrazovky. */
+    fun identify(title: String?, screen: String): String? {
+        val name = title?.lowercase().orEmpty()
+        if (name.contains("claude") || name.startsWith("✳")) return "Claude Code"
+        if (name.contains("codex")) return "Codex"
+        val lines = screen.split('\n')
+        if (lines.any { it.startsWith("⏺ ") || it.startsWith("⏵⏵") }) return "Claude Code"
+        if (lines.any { it.startsWith("› ") } && lines.any { it.startsWith("• ") || it.contains("codex", ignoreCase = true) }) return "Codex"
+        return null
+    }
+
     private fun isRule(line: String): Boolean {
         val text = line.trim()
         return text.length >= 4 && text.all { it in "─━╌╍═" }

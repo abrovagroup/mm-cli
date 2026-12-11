@@ -50,6 +50,9 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
         fun onSessionEnded(code: Int)
         fun onSessionID(id: String)
         fun onConnected()
+        /** Seznam panelů iTerm2 na Macu (id, název) a u zrcadlené relace text její obrazovky. */
+        fun onDesktopSnapshot(rows: List<Pair<String, String>>, screen: String?)
+        fun onDesktopError(reason: String)
     }
 
     var config = config
@@ -63,6 +66,19 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
     var sessionID = sessionID
         private set
     val isAttached get() = attached
+    /** Relace je panel iTerm2 na Macu (zrcadlení), ne vlastní shell. */
+    val isDesktop get() = sessionID.startsWith("iterm:")
+
+    /** Ptát se Macu na panely iTerm2 (jen vybraná relace, dokud je aplikace na obrazovce). */
+    var watchesDesktop = false
+        set(value) {
+            if (field == value) return
+            field = value
+            main.removeCallbacks(desktopPoll)
+            if (value) requestDesktop()
+        }
+    private var desktopPending = false
+    private val desktopPoll = Runnable { requestDesktop() }
 
     private val main = Handler(Looper.getMainLooper())
     private var attempts = mutableListOf<Pair<WebSocket, String>>()
@@ -172,7 +188,7 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
     fun send(data: ByteArray, offset: Int = 0, count: Int = data.size) {
         val open = socket
         if (open == null || !attached) {
-            if (pendingInput.size + count <= 16 * 1024) pendingInput += data.copyOfRange(offset, offset + count)
+            if (!isDesktop && pendingInput.size + count <= 16 * 1024) pendingInput += data.copyOfRange(offset, offset + count)
             return
         }
         open.send(data.toByteString(offset, count))
@@ -228,6 +244,8 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
     }
 
     private fun teardown() {
+        main.removeCallbacks(desktopPoll)
+        desktopPending = false
         main.removeCallbacks(retry)
         main.removeCallbacks(attemptTimeout)
         val pending = attempts
@@ -336,7 +354,25 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
                 attached = true
                 state = State.Connected(socketHost)
                 listener.onConnected()
+                desktopPending = false
+                requestDesktop()
                 flushPendingInput()
+            }
+            "desktopSnapshot" -> {
+                if (watchesDesktop) {
+                    val list = json.optJSONArray("sessions")
+                    val rows = if (list == null) emptyList() else List(list.length()) { index ->
+                        val row = list.getJSONObject(index)
+                        row.optString("id") to row.optString("name")
+                    }
+                    val screen = if (json.has("screen") && !json.isNull("screen")) json.optString("screen") else null
+                    listener.onDesktopSnapshot(rows, screen)
+                }
+                scheduleDesktopPoll(if (isDesktop) 600 else 2000)
+            }
+            "desktopError" -> {
+                if (watchesDesktop) listener.onDesktopError(json.optString("reason", "Relace Macu nejsou dostupné."))
+                if (json.optString("operation") == "sync") scheduleDesktopPoll(5000)
             }
             "exit" -> {
                 attached = false
@@ -372,10 +408,23 @@ class Connection(config: MacConfig, sessionID: String, private val listener: Lis
         listener.onSessionID(sessionID)
     }
 
+    private fun requestDesktop() {
+        if (!attached || !watchesDesktop || desktopPending) return
+        desktopPending = true
+        sendJSON(JSONObject().put("type", "desktopSync"))
+    }
+
+    private fun scheduleDesktopPoll(delay: Long) {
+        desktopPending = false
+        if (!attached || !watchesDesktop) return
+        main.removeCallbacks(desktopPoll)
+        main.postDelayed(desktopPoll, delay)
+    }
+
     private fun sendAttach() {
         sendJSON(
             JSONObject()
-                .put("type", "attach")
+                .put("type", if (isDesktop) "desktopAttach" else "attach")
                 .put("token", config.token)
                 .put("session", sessionID)
                 .put("offset", offset)
