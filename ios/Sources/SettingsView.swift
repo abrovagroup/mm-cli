@@ -79,7 +79,7 @@ struct SettingsView: View {
                 } header: {
                     sectionHeader("Rozbitý displej")
                 } footer: {
-                    Text("Do rohu se nic nevykreslí: terminál začíná pod ním a okna zespodu nesahají výš.")
+                    Text("Do rohu se nic nevykreslí: terminál ho obtéká a okna zespodu do něj nesahají. Čím přesněji roh vyznačíš, tím víc terminálu uvidíš.")
                 }
 
                 Section {
